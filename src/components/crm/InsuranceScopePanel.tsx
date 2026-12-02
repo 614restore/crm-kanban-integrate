@@ -19,9 +19,44 @@ interface Evidence {
   where: string;
 }
 
+interface CoverageRow {
+  label: string;
+  name: string;
+  areas: string;
+  line_items: number;
+  overhead_and_profit: number;
+  sales_tax: number;
+  rcv: number;
+  recoverable_depreciation: number;
+  non_recoverable_depreciation: number;
+  acv: number;
+  deductible: number;
+  upfront: number;
+  max_claim: number;
+  highlights: string;
+}
+
+/** Worked out by the read-insurance-scope function (breakdown.ts) from the estimate's per-coverage figures. */
+interface Breakdown {
+  coverages: CoverageRow[];
+  totals: Omit<CoverageRow, 'label' | 'name' | 'areas' | 'highlights'>;
+  deductible_total: number;
+  tax_rate: number | null;
+  checks: string[];
+}
+
 interface Extracted {
   carrier?: string | null;
   claim_number?: string | null;
+  policy_number?: string | null;
+  estimate_id?: string | null;
+  price_list?: string | null;
+  insured_name?: string | null;
+  property_address?: string | null;
+  loss_date?: string | null;
+  date_completed?: string | null;
+  type_of_loss?: string | null;
+  breakdown?: Breakdown | null;
   line_item_subtotal?: number | null;
   overhead_and_profit?: number | null;
   sales_tax?: number | null;
@@ -72,6 +107,164 @@ const optionsFor = (x: Extracted) => {
   add('net', 'Net claim payment', 'What the carrier pays after depreciation and the deductible', x.net_claim_payment);
   return out;
 };
+
+/** Dollars and cents, with deductions in brackets the way estimates print them. */
+const usd = (n: number, deduct = false) => {
+  const s = `$${Math.abs(n).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+  return deduct ? `(${s})` : s;
+};
+
+/** The estimate broken down by building / coverage, laid out like a claim summary sheet. */
+function ScopeBreakdown({ x }: { x: Extracted }) {
+  const b = x.breakdown!;
+  const cols = [...b.coverages.map((c) => ({ key: c.label, title: `${c.name} (${c.label.replace('Building ', 'Bldg ')})`, v: c as CoverageCols })), { key: 'total', title: 'Total Scope', v: b.totals as CoverageCols }];
+  const hasOp = b.totals.overhead_and_profit > 0;
+  const hasNonRec = b.totals.non_recoverable_depreciation > 0;
+  const taxLabel = `Sales Tax${b.tax_rate ? ` (${b.tax_rate}%)` : ''}`;
+  const info = (
+    [
+      ['Insured', x.insured_name],
+      ['Claim Number', x.claim_number],
+      ['Property', x.property_address],
+      ['Policy Number', x.policy_number],
+      ['Estimate ID', [x.estimate_id, x.price_list ? `(Price List: ${x.price_list})` : ''].filter(Boolean).join(' ')],
+      ['Date of Loss', [x.loss_date, x.date_completed ? `(Completed: ${x.date_completed})` : ''].filter(Boolean).join(' ')],
+    ] as [string, string | null | undefined][]
+  ).filter(([, v]) => v);
+  const rows: { label: string; get: (c: CoverageCols) => number; deduct?: boolean; strong?: boolean; show?: boolean }[] = [
+    { label: 'Line Item Total (Materials & Labor)', get: (c) => c.line_items },
+    { label: 'Overhead & Profit', get: (c) => c.overhead_and_profit, show: hasOp },
+    { label: taxLabel, get: (c) => c.sales_tax },
+    { label: 'Replacement Cost Value (RCV)', get: (c) => c.rcv, strong: true },
+    { label: 'Less Recoverable Depreciation', get: (c) => c.recoverable_depreciation, deduct: true },
+    { label: 'Less Non-Recoverable Depreciation', get: (c) => c.non_recoverable_depreciation, deduct: true, show: hasNonRec },
+    { label: 'Actual Cash Value (ACV)', get: (c) => c.acv, strong: true },
+    { label: `Less Policy Deductible Applied (${usd(b.deductible_total)} Total)`, get: (c) => c.deductible, deduct: true },
+    { label: 'Upfront Net Claim Payment (ACV Less Deductible)', get: (c) => c.upfront },
+    { label: 'Plus Recoverable Depreciation (Upon Completion)', get: (c) => c.recoverable_depreciation },
+    { label: 'Maximum Net Claim (If Depreciation Recovered)', get: (c) => c.max_claim, strong: true },
+  ];
+
+  return (
+    <div className="space-y-5">
+      {x.carrier && (
+        <p className="text-sm text-gray-600">
+          {x.carrier}
+          {x.type_of_loss ? ` — ${x.type_of_loss}` : ''}
+        </p>
+      )}
+      {info.length > 0 && (
+        <dl className="grid grid-cols-1 sm:grid-cols-2 gap-x-6 gap-y-2 rounded-lg border border-gray-200 p-3 text-sm">
+          {info.map(([k, v]) => (
+            <div key={k} className="flex gap-2">
+              <dt className="w-28 shrink-0 font-medium text-gray-500">{k}</dt>
+              <dd className="min-w-0 wrap-anywhere text-gray-900">{v}</dd>
+            </div>
+          ))}
+        </dl>
+      )}
+
+      {b.checks.length > 0 && (
+        <div className="rounded-lg border border-amber-200 bg-amber-50 p-3 text-sm text-amber-900">
+          <p className="font-semibold">Check these against the estimate</p>
+          <ul className="mt-1 list-disc pl-5 space-y-1">
+            {b.checks.map((c) => <li key={c}>{c}</li>)}
+          </ul>
+        </div>
+      )}
+
+      <section>
+        <h4 className="text-sm font-semibold text-gray-900 mb-2">1. Breakdown by Building</h4>
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+          {b.coverages.map((c) => (
+            <div key={c.label} className="rounded-lg border border-gray-200 p-3 text-sm">
+              <p className="font-semibold text-gray-900">{c.label} — {c.name}</p>
+              {c.areas && <p className="text-xs text-gray-500 wrap-anywhere">{c.areas}</p>}
+              <dl className="mt-2 space-y-1">
+                {(
+                  [
+                    ['Line Items', usd(c.line_items)],
+                    ...(c.overhead_and_profit ? [['Overhead & Profit', usd(c.overhead_and_profit)]] : []),
+                    [taxLabel, usd(c.sales_tax)],
+                    ['RCV', usd(c.rcv)],
+                    ['Depreciation', usd(c.recoverable_depreciation + c.non_recoverable_depreciation, true)],
+                    ['ACV', usd(c.acv)],
+                  ] as [string, string][]
+                ).map(([k, v]) => (
+                  <div key={k} className="flex justify-between gap-3">
+                    <dt className="text-gray-500">{k}</dt>
+                    <dd className="font-medium text-gray-900 tabular-nums">{v}</dd>
+                  </div>
+                ))}
+              </dl>
+            </div>
+          ))}
+        </div>
+        {b.coverages.length > 1 && (
+          <div className="mt-2 flex justify-between rounded-lg bg-blue-50 px-3 py-2 text-sm font-semibold text-gray-900">
+            <span>Combined RCV / ACV</span>
+            <span className="tabular-nums">{usd(b.totals.rcv)} / {usd(b.totals.acv)}</span>
+          </div>
+        )}
+      </section>
+
+      <section>
+        <h4 className="text-sm font-semibold text-gray-900 mb-2">2. Overall Scope Financial Summary</h4>
+        {/* Phones: each line with its amount per building and the total, stacked. */}
+        <div className="sm:hidden space-y-2">
+          {rows.filter((r) => r.show !== false).map((r) => (
+            <div key={r.label} className={`rounded-lg border border-gray-200 p-3 text-sm ${r.strong ? 'bg-gray-50' : ''}`}>
+              <p className={`text-gray-900 ${r.strong ? 'font-semibold' : 'font-medium'}`}>{r.label}</p>
+              <dl className="mt-1 space-y-0.5">
+                {cols.map((c) => (
+                  <div key={c.key} className={`flex justify-between gap-3 ${c.key === 'total' ? 'font-semibold text-gray-900' : 'text-gray-600'}`}>
+                    <dt className="min-w-0">{c.title}</dt>
+                    <dd className="tabular-nums whitespace-nowrap">{usd(r.get(c.v), r.deduct)}</dd>
+                  </div>
+                ))}
+              </dl>
+            </div>
+          ))}
+        </div>
+        <div className="hidden sm:block overflow-x-auto rounded-lg border border-gray-200">
+          <table className="w-full text-xs sm:text-sm">
+            <thead className="bg-slate-800 text-white">
+              <tr>
+                <th className="px-2 py-2 text-left font-medium">Component</th>
+                {cols.map((c) => <th key={c.key} className="px-2 py-2 text-right font-medium">{c.title}</th>)}
+              </tr>
+            </thead>
+            <tbody>
+              {rows.filter((r) => r.show !== false).map((r) => (
+                <tr key={r.label} className={`border-t border-gray-100 ${r.strong ? 'bg-gray-50 font-semibold' : ''}`}>
+                  <td className="px-2 py-2 text-gray-700">{r.label}</td>
+                  {cols.map((c) => (
+                    <td key={c.key} className="px-2 py-2 text-right tabular-nums text-gray-900 whitespace-nowrap">{usd(r.get(c.v), r.deduct)}</td>
+                  ))}
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      </section>
+
+      {b.coverages.some((c) => c.highlights) && (
+        <section>
+          <h4 className="text-sm font-semibold text-gray-900 mb-2">3. Scope Highlights by Building</h4>
+          <ul className="list-disc pl-5 space-y-2 text-sm text-gray-700">
+            {b.coverages.filter((c) => c.highlights).map((c) => (
+              <li key={c.label}>
+                <span className="font-semibold text-gray-900">{c.label} — {c.name} ({usd(c.line_items)} pre-tax):</span> {c.highlights}
+              </li>
+            ))}
+          </ul>
+        </section>
+      )}
+    </div>
+  );
+}
+
+type CoverageCols = Omit<CoverageRow, 'label' | 'name' | 'areas' | 'highlights'>;
 
 export default function InsuranceScopePanel({ contactId, companyId, currentProjectValue, onApplied }: Props) {
   const { profile } = useAuth();
@@ -292,10 +485,10 @@ export default function InsuranceScopePanel({ contactId, companyId, currentProje
 
       {review && x && (
         <div className="fixed inset-0 bg-black/50 flex items-center justify-center z-50 p-4">
-          <div className="bg-white rounded-2xl w-full max-w-xl max-h-[90vh] overflow-hidden flex flex-col">
+          <div className={`bg-white rounded-2xl w-full ${x.breakdown ? 'max-w-3xl' : 'max-w-xl'} max-h-[90vh] overflow-hidden flex flex-col`}>
             <div className="p-5 border-b border-gray-200 flex items-start justify-between">
               <div className="min-w-0">
-                <h3 className="text-lg font-semibold text-gray-900">Review the scope</h3>
+                <h3 className="text-lg font-semibold text-gray-900">{x.breakdown ? 'Claim Estimate Breakdown' : 'Review the scope'}</h3>
                 <p className="text-sm text-gray-500 truncate">{review.file_name}</p>
               </div>
               <button onClick={() => setReview(null)} className="text-gray-400 hover:text-gray-600">
@@ -323,10 +516,26 @@ export default function InsuranceScopePanel({ contactId, companyId, currentProje
                 {x.notes && <p className="mt-1 text-gray-600">{x.notes}</p>}
               </div>
 
-              {(x.carrier || x.claim_number) && (
-                <p className="text-sm text-gray-500">
-                  {[x.carrier, x.claim_number ? `Claim ${x.claim_number}` : ''].filter(Boolean).join(' · ')}
-                </p>
+              {x.breakdown ? (
+                <ScopeBreakdown x={x} />
+              ) : (
+                <>
+                  {(x.carrier || x.claim_number) && (
+                    <p className="text-sm text-gray-500">
+                      {[x.carrier, x.claim_number ? `Claim ${x.claim_number}` : ''].filter(Boolean).join(' · ')}
+                    </p>
+                  )}
+                  <button
+                    onClick={() => {
+                      const id = review.id;
+                      setReview(null);
+                      void readScope(id);
+                    }}
+                    className="w-full rounded-lg border border-blue-200 bg-blue-50 px-3 py-2 text-sm font-medium text-blue-700 hover:bg-blue-100"
+                  >
+                    Read again for the breakdown by building
+                  </button>
+                </>
               )}
 
               <div>
