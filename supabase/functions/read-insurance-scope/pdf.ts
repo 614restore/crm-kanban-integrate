@@ -15,6 +15,7 @@ export interface PdfInfo {
   price_list?: string | null;
   loss_date?: string | null;
   date_completed?: string | null;
+  net_claim?: number | null; // as printed on the estimate, when it prints one
 }
 
 const NAVY = rgb(0.09, 0.15, 0.27);
@@ -151,6 +152,21 @@ class Writer {
     this.y -= 8;
   }
 
+  /** Large figures in boxes, two to a row: the main claim numbers. */
+  tiles(items: { label: string; value: string; fill: ReturnType<typeof rgb>; color: ReturnType<typeof rgb> }[]) {
+    const gap = 10, h = 54, w = (W - 2 * M - gap) / 2;
+    for (let i = 0; i < items.length; i += 2) {
+      this.ensure(h + gap);
+      items.slice(i, i + 2).forEach((t, j) => {
+        const x = M + j * (w + gap), y = this.y - h;
+        this.page.drawRectangle({ x, y, width: w, height: h, color: t.fill, borderColor: LINE, borderWidth: 0.8 });
+        this.page.drawText(clean(t.label).toUpperCase(), { x: x + 10, y: y + h - 16, size: 8, font: this.bold, color: GREY });
+        this.page.drawText(clean(t.value), { x: x + 10, y: y + 12, size: 20, font: this.bold, color: t.color });
+      });
+      this.y -= h + gap;
+    }
+  }
+
   finish() {
     const n = this.pages.length;
     this.pages.forEach((p, i) => {
@@ -273,6 +289,26 @@ export async function renderBreakdownPdf(info: PdfInfo, b: Breakdown): Promise<U
     w.heading('Figures to check against the estimate');
     for (const c of b.checks) w.text(`•  ${c}`, { size: 9.5, gap: 4 });
   }
+  // The main numbers, large, at the end of the document.
+  const net = info.net_claim ?? b.totals.upfront;
+  w.heading('Claim Numbers');
+  w.tiles([
+    { label: 'Replacement Cost Value (RCV)', value: usd(b.totals.rcv), fill: rgb(1, 1, 1), color: NAVY },
+    { label: 'Actual Cash Value (ACV)', value: usd(b.totals.acv), fill: rgb(1, 1, 1), color: NAVY },
+    {
+      label: 'Deductible',
+      value: b.deductible_total > 0 ? usd(b.deductible_total) : 'Not on estimate',
+      fill: rgb(1, 0.97, 0.88),
+      color: rgb(0.55, 0.33, 0.0),
+    },
+    { label: 'Net Claim Payment', value: usd(net), fill: rgb(0.93, 0.98, 0.94), color: rgb(0.08, 0.45, 0.2) },
+    ...(b.totals.recoverable_depreciation > 0
+      ? [
+          { label: 'Recoverable Depreciation', value: usd(b.totals.recoverable_depreciation), fill: rgb(1, 1, 1), color: NAVY },
+          { label: 'Maximum Net Claim', value: usd(b.totals.max_claim), fill: TOTAL, color: NAVY },
+        ]
+      : []),
+  ]);
   w.text('Prepared from the carrier estimate by TrussCTR. Verify all figures against the original estimate.', {
     size: 8,
     font: w.italic,
