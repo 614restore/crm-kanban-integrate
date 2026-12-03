@@ -11,6 +11,7 @@ import { X, User, Phone, Mail, MapPin, DollarSign, Tag, Shield, Building, Loader
 import { toast } from 'sonner';
 import { fireAutomationEvent } from '@/lib/automationEngine';
 import DuplicateContactDialog from './DuplicateContactDialog';
+import NewCustomerFromScopeModal from './NewCustomerFromScopeModal';
 
 type FormStep = 'basic' | 'project' | 'insurance' | 'appointment';
 
@@ -22,6 +23,8 @@ export default function QuickAddModal() {
   const [duplicates, setDuplicates] = useState<DbContact[]>([]);
   const [showDuplicateDialog, setShowDuplicateDialog] = useState(false);
   const [customProjectType, setCustomProjectType] = useState(false);
+  // New customer from an insurance estimate; lives outside the Quick Add window, which closes.
+  const [scopeOpen, setScopeOpen] = useState(false);
   const [formData, setFormData] = useState({
     firstName: '',
     lastName: '',
@@ -379,9 +382,13 @@ export default function QuickAddModal() {
 
   const isBasicValid = formData.firstName && formData.lastName && formData.phone1;
 
-  if (!state.showQuickAdd) return null;
+  const scopeModal = <NewCustomerFromScopeModal open={scopeOpen} onClose={() => setScopeOpen(false)} />;
+
+  if (!state.showQuickAdd) return scopeModal;
 
   return (
+    <>
+    {scopeModal}
     <div className="fixed inset-0 bg-black/50 flex items-center justify-center z-50 p-4">
       <div className="bg-white rounded-2xl w-full max-w-2xl max-h-[90vh] overflow-hidden">
         {/* Header */}
@@ -397,6 +404,24 @@ export default function QuickAddModal() {
             className="p-2 hover:bg-gray-100 rounded-lg transition-colors"
           >
             <X size={20} />
+          </button>
+        </div>
+
+        {/* Already have the carrier's estimate? Build the whole customer from it. */}
+        <div className="px-6 pt-4">
+          <button
+            type="button"
+            onClick={() => {
+              setScopeOpen(true);
+              handleClose();
+            }}
+            className="w-full flex items-center gap-3 p-3 rounded-xl border border-blue-200 bg-blue-50 hover:bg-blue-100 text-left transition-colors"
+          >
+            <Shield size={20} className="text-blue-600 shrink-0" />
+            <span className="min-w-0">
+              <span className="block font-medium text-blue-900">Have the insurance estimate? Upload it</span>
+              <span className="block text-xs text-blue-800">Creates the customer with the claim and project value filled in</span>
+            </span>
           </button>
         </div>
 
@@ -940,5 +965,6 @@ export default function QuickAddModal() {
         onViewContact={handleViewContact}
       />
     </div>
+    </>
   );
 }
