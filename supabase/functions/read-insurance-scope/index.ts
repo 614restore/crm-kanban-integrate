@@ -2,6 +2,7 @@ import { serve } from 'https://deno.land/std@0.168.0/http/server.ts';
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2';
 import { resolveAIConfig } from '../_shared/aiConfig.ts';
 import { buildBreakdown } from './breakdown.ts';
+import { renderBreakdownPdf } from './pdf.ts';
 // @ts-ignore -- remote ESM module, no local type declarations (same build extract-pdf-text uses)
 import { extractText, getDocumentProxy } from 'https://esm.sh/unpdf@0.11.0';
 
@@ -39,7 +40,7 @@ const PROMPT = `You are reading an insurance carrier's scope of work or estimate
 
 Return ONLY a JSON object, no other text, with these keys (use null for anything you cannot find; never guess):
 {
-  "document_type": "estimate" | "scope" | "payment_letter" | "other",
+  "document_type": "estimate" | "scope" | "payment_letter" | "letter" | "other",
   "carrier": string | null,
   "claim_number": string | null,
   "policy_number": string | null,
@@ -82,14 +83,17 @@ Return ONLY a JSON object, no other text, with these keys (use null for anything
 }
 
 Definitions:
+- The estimate can come from any carrier (State Farm, Allstate, Farmers, Nationwide, USAA, Liberty Mutual, Travelers, Erie and others) and any estimating software (Xactimate, Symbility, or the carrier's own). Labels differ between carriers; read them by meaning.
+- document_type "letter": a carrier letter with no estimate figures (for example a request for a contractor estimate or a status update).
 - replacement_cost_value (RCV): the full total of the scope before depreciation and deductible: line items plus overhead & profit plus tax. Often labelled "Replacement Cost Value", "RCV", "Total" or "Estimate Total".
 - actual_cash_value (ACV): RCV minus depreciation.
 - net_claim_payment: what the carrier pays after depreciation and the deductible ("Net Claim", "Net Payment").
 - All amounts are plain positive numbers in US dollars, with no $, commas, brackets or minus signs.
-- "coverages": one entry per coverage / building the estimate totals separately (for example "Dwelling", "Other Structures", "AA-Dwelling", "BB-Other Structures", "Contents"), copied from its own summary ("Summary for <coverage>", the coverage recap, or the line items under that coverage). Use the coverage name as printed. If the estimate has only one total, give one entry. Do not invent coverages.
+- "coverages": one entry per coverage / building the estimate totals separately (for example "Dwelling", "Other Structures", "AA-Dwelling", "BB-Other Structures", "Coverage A - Dwelling", "Coverage B - Other Structures", "Dwelling Extension", "Contents"), copied from its own summary ("Summary for <coverage>", the coverage recap, or the line items under that coverage). Use the coverage name as printed. If the estimate has only one total, give one entry. Do not invent coverages.
   - "areas": the roof faces, elevations or rooms included, in a short phrase (e.g. "Roof2, Elevations, Debris, Level 2 Bedroom").
   - "deductible_applied": the deductible the estimate applied to this coverage ("Less Deductible"), or null if it does not say.
   - "highlights": 1-3 plain-English sentences on the work in this coverage, with the key quantities (squares torn off and installed, waste %, underlayment, flashing, vents, gutters, siding, screens, interior repairs).
+- policy_number, property_address, type_of_loss, loss_date and deductible are usually in the estimate header or the coverage table near the start ("Policy", "Property" / "Loss Address", "Type of Loss" / "Cause of Loss", "Date of Loss", "Deductible"). Look there before reporting null.
 - tax_rate: the material sales tax rate as a percent number (8 for 8%), or null.
 - If several estimates or revisions appear, use the most recent / final one, and say so in "notes".
 - "evidence": for each total you report, the exact label as printed, the amount, and where it appears (page number or section).
@@ -128,6 +132,10 @@ const parseJsonObject = (text: string): Record<string, unknown> | null => {
 const KEY_TERMS =
   /replacement cost|\brcv\b|actual cash value|\bacv\b|depreciat|deductible|net claim|net payment|overhead|\bo&p\b|\btax\b|\btotal|subtotal|summary|recap|line item|coverage/gi;
 
+/** Labels of the claim details, which carriers print in different places. */
+const DETAIL_TERMS =
+  /policy\s*(number|no|#)|insured|property|loss address|risk address|location|type of loss|cause of loss|date of loss|deductible/gi;
+
 /**
  * Shortens a long document to at most `max` characters without losing the figures: the start (who and
  * which claim), then the passages around the totals, preferring the ones nearest the end where the
@@ -151,12 +159,36 @@ function condense(text: string, max: number): string {
     else windows.push([a, b]);
   }
 
-  // Keep windows from the end backwards until the budget is used.
+  // The claim details (policy, address, type of loss, deductible) are short and can sit anywhere, so the
+  // lines around their labels are kept first; then the totals windows from the end backwards.
   const keep: [number, number][] = [];
   let used = 0;
+  const lre = new RegExp(DETAIL_TERMS.source, 'gi');
+  while ((m = lre.exec(rest)) && used < budget * 0.25) {
+    const a = Math.max(0, m.index - 60);
+    const b = Math.min(rest.length, m.index + 160);
+    const last = keep[keep.length - 1];
+    if (last && a <= last[1]) {
+      used += Math.max(0, b - last[1]);
+      last[1] = Math.max(last[1], b);
+    } else {
+      keep.push([a, b]);
+      used += b - a;
+    }
+  }
+  const overlaps = (w: [number, number]) => keep.some((k) => w[0] < k[1] && w[1] > k[0]);
   for (let i = windows.length - 1; i >= 0; i--) {
+    if (overlaps(windows[i])) continue;
     const len = windows[i][1] - windows[i][0];
-    if (used + len > budget) continue;
+    if (used + len > budget) {
+      // A long run of figures (many line items merge into one window): keep its end, where the totals are.
+      const room = budget - used;
+      if (room > 400) {
+        keep.push([windows[i][1] - room, windows[i][1]]);
+        used = budget;
+      }
+      continue;
+    }
     used += len;
     keep.push(windows[i]);
   }
@@ -269,6 +301,60 @@ async function askModel(
   throw new Error(`Unsupported AI provider: ${provider}`);
 }
 
+interface KeyCandidate {
+  provider: string;
+  apiKey: string;
+  model: string;
+}
+
+// Which reader to try first. Google (Gemini) and Anthropic read the whole PDF, scans included; OpenAI and
+// Groq only get its text, and Groq's free plan only a short excerpt of it.
+const RANK: Record<string, number> = { google: 0, anthropic: 1, openai: 2, groq: 3 };
+const DEFAULT_MODEL: Record<string, string> = {
+  google: 'gemini-2.5-flash',
+  anthropic: 'claude-sonnet-4-5',
+  openai: 'gpt-4.1-mini',
+  groq: 'openai/gpt-oss-120b',
+};
+
+/**
+ * Every AI key this person may use for a scope: their own (main and vision) and their company's (main and
+ * vision), best reader first. `all` counts keys including turned-off ones, to tell "not set up" from "off".
+ */
+async function keyCandidates(
+  // deno-lint-ignore no-explicit-any
+  admin: any,
+  userId: string,
+  companyId: string,
+): Promise<{ list: KeyCandidate[]; all: number }> {
+  const cols = 'provider, api_key, model, enabled, vision_provider, vision_api_key, vision_model';
+  const [{ data: mine }, { data: company }] = await Promise.all([
+    admin.from('user_ai_configs').select(cols).eq('user_id', userId).maybeSingle(),
+    admin.from('ai_configurations').select(cols).eq('company_id', companyId).maybeSingle(),
+  ]);
+  const list: KeyCandidate[] = [];
+  let all = 0;
+  for (const row of [mine, company] as unknown as (Record<string, any> | null)[]) {
+    if (!row) continue;
+    const pairs: [unknown, unknown, unknown][] = [
+      [row.provider, row.api_key, row.model],
+      [row.vision_provider, row.vision_api_key, row.vision_provider === row.provider ? row.vision_model || row.model : row.vision_model],
+    ];
+    for (const [p, key, mdl] of pairs) {
+      if (typeof p !== 'string' || !(p in RANK) || typeof key !== 'string' || !key) continue;
+      all++;
+      if (row.enabled === false) continue;
+      // The saved model first; the key's default model as a fallback in case that model name is not available.
+      for (const model of [(typeof mdl === 'string' && mdl) || DEFAULT_MODEL[p], DEFAULT_MODEL[p]]) {
+        if (list.some((c) => c.provider === p && c.apiKey === key && c.model === model)) continue;
+        list.push({ provider: p, apiKey: key, model });
+      }
+    }
+  }
+  list.sort((a, b) => RANK[a.provider] - RANK[b.provider]); // stable: personal before company within a provider
+  return { list, all };
+}
+
 serve(async (req) => {
   if (req.method === 'OPTIONS') return new Response('ok', { headers: CORS });
   if (req.method !== 'POST') return json({ error: 'Method not allowed' }, 405);
@@ -307,11 +393,11 @@ serve(async (req) => {
     if (!member) return json({ ok: false, error: 'You do not have access to this scope' }, 403);
     scopeId = scope.id;
 
-    const config = resolved.config;
-    if (!config) {
+    const keys = await keyCandidates(admin, resolved.userId, scope.company_id);
+    if (!keys.all) {
       return fail('AI is not set up. Add an AI provider key under Settings → AI Assistant, then try again.');
     }
-    if (!config.enabled) return fail('AI is turned off. Turn it on under Settings → AI Assistant, then try again.');
+    if (!keys.list.length) return fail('AI is turned off. Turn it on under Settings → AI Assistant, then try again.');
 
     // The file.
     const { data: blob, error: dlErr } = await admin.storage.from('documents').download(scope.file_path);
@@ -328,43 +414,53 @@ serve(async (req) => {
 
     const file: FileInput = { mime: isPdf ? 'application/pdf' : mime, isPdf, base64: toBase64(bytes), text: '' };
 
-    // Images can use the vision provider if one is set; PDFs and text use the main provider.
-    const useVision = isImage && config.vision_provider && config.vision_api_key;
-    const provider = useVision ? (config.vision_provider as string) : config.provider;
-    const apiKey = useVision ? (config.vision_api_key as string) : config.api_key;
-    const model = (useVision ? config.vision_model : config.model) || config.model;
-
-    let mode: 'native' | 'text' = 'native';
-    if (isPdf && provider !== 'anthropic' && provider !== 'google') {
-      // This provider cannot take a PDF directly: read its text first.
+    // Try every key this person can use, best reader first (see keyCandidates); fall back on failure.
+    let textRead = false;
+    let parsed: Record<string, unknown> | null = null;
+    let provider = '', model = '', mode: 'native' | 'text' = 'native';
+    let lastError = '';
+    for (const k of keys.list) {
+      if (isImage && k.provider === 'groq') {
+        lastError ||= 'Your AI provider (Groq) cannot read photos. Upload the PDF, or use an Anthropic, OpenAI or Google key.';
+        continue;
+      }
+      const m: 'native' | 'text' = isPdf && k.provider !== 'anthropic' && k.provider !== 'google' ? 'text' : 'native';
+      if (m === 'text') {
+        // This provider cannot take a PDF directly: read its text first.
+        if (!textRead) {
+          textRead = true;
+          try {
+            const doc = await getDocumentProxy(bytes);
+            const { text } = await extractText(doc, { mergePages: true });
+            // Strip NUL characters some PDFs carry (split/join avoids a control character in a regex).
+            file.text = String(text).split('\u0000').join('').replace(/[ \t]+/g, ' ').trim();
+          } catch {
+            file.text = '';
+          }
+        }
+        if (file.text.length < MIN_TEXT_CHARS) {
+          lastError =
+            'This PDF looks like a scan with no readable text. Upload photos of each page instead, or add a Google (Gemini) or Anthropic key under Settings → AI Assistant.';
+          continue;
+        }
+      }
       try {
-        const doc = await getDocumentProxy(bytes);
-        const { text } = await extractText(doc, { mergePages: true });
-        // Strip NUL characters some PDFs carry (split/join avoids a control character in a regex).
-        file.text = String(text).split('\u0000').join('').replace(/[ \t]+/g, ' ').trim();
-      } catch {
-        file.text = '';
+        const reply = await askModel(k.provider, k.apiKey, k.model, file, m);
+        parsed = parseJsonObject(reply);
+        if (!parsed) {
+          lastError = 'The AI replied in a form that could not be understood. Try again, or upload a clearer copy.';
+          continue;
+        }
+        provider = k.provider;
+        model = k.model;
+        mode = m;
+        break;
+      } catch (err) {
+        console.error(`read-insurance-scope: ${k.provider} failed:`, err);
+        lastError = `The AI could not read this scope: ${explain(err instanceof Error ? err.message : String(err))}`;
       }
-      if (file.text.length < MIN_TEXT_CHARS) {
-        return fail(
-          'This PDF looks like a scan with no readable text. Upload photos of each page instead, or switch the AI provider to Anthropic or Google under Settings → AI Assistant.',
-        );
-      }
-      mode = 'text';
     }
-    if (isImage && provider === 'groq') {
-      return fail('Your AI provider (Groq) cannot read photos. Upload the PDF, or use an Anthropic, OpenAI or Google key.');
-    }
-
-    let reply: string;
-    try {
-      reply = await askModel(provider, apiKey, model, file, mode);
-    } catch (err) {
-      return fail(`The AI could not read this scope: ${explain(err instanceof Error ? err.message : String(err))}`);
-    }
-
-    const parsed = parseJsonObject(reply);
-    if (!parsed) return fail('The AI replied in a form that could not be understood. Try again, or upload a clearer copy.');
+    if (!parsed) return fail(lastError || 'The AI could not read this scope.');
 
     const rcv = num(parsed.replacement_cost_value);
     const acv = num(parsed.actual_cash_value);
@@ -417,7 +513,62 @@ serve(async (req) => {
 
     const anyFigure = [rcv, acv, ded, net, derivedRcv].some((v) => v !== null && v > 0);
     if (!anyFigure) {
+      if (parsed.document_type === 'letter') {
+        return fail(`This is a letter from ${str(parsed.carrier) ?? 'the carrier'}, not an estimate, so it has no claim figures to break down. Upload the carrier's estimate (the pages with the coverage summaries and totals) when you have it.`);
+      }
       return fail('No claim totals could be found in this file. Check that it is the carrier\'s scope or estimate, with the totals page included.');
+    }
+
+    // The "Claim Estimate Breakdown" PDF, saved to the customer's Documents. Reading the scope again
+    // replaces the earlier copy. A failure here never fails the read itself.
+    const prev = (scope.extracted ?? {}) as { breakdown_document_id?: string; breakdown_document_path?: string };
+    if (breakdown && scope.customer_id) {
+      try {
+        const pdf = await renderBreakdownPdf(
+          {
+            carrier: str(parsed.carrier),
+            type_of_loss: extracted.type_of_loss,
+            insured_name: str(parsed.insured_name),
+            claim_number: str(parsed.claim_number),
+            property_address: str(parsed.property_address),
+            policy_number: extracted.policy_number,
+            estimate_id: extracted.estimate_id,
+            price_list: extracted.price_list,
+            loss_date: str(parsed.loss_date),
+            date_completed: extracted.date_completed,
+          },
+          breakdown,
+        );
+        const claim = (str(parsed.claim_number) ?? '').replace(/[^A-Za-z0-9-]/g, '');
+        const path = `${scope.customer_id}/insurance-scope/${Date.now()}-Claim_Estimate_Breakdown${claim ? `_${claim}` : ''}.pdf`;
+        const { error: upErr } = await admin.storage.from('documents').upload(path, pdf, { contentType: 'application/pdf' });
+        if (upErr) throw upErr;
+        const { data: pub } = admin.storage.from('documents').getPublicUrl(path);
+        const { data: doc, error: docErr } = await admin
+          .from('documents')
+          .insert({
+            company_id: scope.company_id,
+            customer_id: scope.customer_id,
+            contact_id: scope.customer_id,
+            name: `Claim Estimate Breakdown${claim ? ` — Claim ${claim}` : ''}.pdf`,
+            type: 'insurance',
+            category: 'insurance',
+            url: `${pub.publicUrl}#${new URLSearchParams({ bucket: 'documents', path })}`,
+            size: pdf.length,
+            uploaded_by: member.id,
+          })
+          .select('id')
+          .single();
+        if (docErr) {
+          await admin.storage.from('documents').remove([path]);
+          throw docErr;
+        }
+        Object.assign(extracted, { breakdown_document_id: doc.id, breakdown_document_path: path });
+        if (prev.breakdown_document_id) await admin.from('documents').delete().eq('id', prev.breakdown_document_id);
+        if (prev.breakdown_document_path) await admin.storage.from('documents').remove([prev.breakdown_document_path]);
+      } catch (err) {
+        console.error('read-insurance-scope: breakdown PDF not saved:', err);
+      }
     }
 
     await admin
