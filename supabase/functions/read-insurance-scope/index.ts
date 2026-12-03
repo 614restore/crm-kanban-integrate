@@ -340,7 +340,8 @@ serve(async (req) => {
       try {
         const doc = await getDocumentProxy(bytes);
         const { text } = await extractText(doc, { mergePages: true });
-        file.text = String(text).replace(/\u0000/g, '').replace(/[ \t]+/g, ' ').trim();
+        // Strip NUL characters some PDFs carry (split/join avoids a control character in a regex).
+        file.text = String(text).split('\u0000').join('').replace(/[ \t]+/g, ' ').trim();
       } catch {
         file.text = '';
       }
