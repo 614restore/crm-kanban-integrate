@@ -128,7 +128,6 @@ export default function NewCustomerFromScopeModal({ open, onClose }: Props) {
           last_name: DRAFT_LAST,
           status: 'lead',
           assigned_to: state.currentUser?.id || profile?.id || user?.id || null,
-          added_by: profile?.id || user?.id || null,
           is_archived: true,
           archived_at: new Date().toISOString(),
         })
