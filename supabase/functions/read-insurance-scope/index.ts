@@ -536,6 +536,7 @@ serve(async (req) => {
             price_list: extracted.price_list,
             loss_date: str(parsed.loss_date),
             date_completed: extracted.date_completed,
+            net_claim: net,
           },
           breakdown,
         );

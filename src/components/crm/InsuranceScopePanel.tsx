@@ -654,6 +654,22 @@ export default function InsuranceScopePanel({ contactId, companyId, currentProje
                     </div>
                   </label>
                 </div>
+                <div className="mt-2 flex items-center gap-3 rounded-xl border border-amber-300 bg-amber-50 p-3">
+                  <div className="flex-1 min-w-0">
+                    <p className="text-sm font-semibold text-gray-900">Deductible</p>
+                    <p className="text-xs text-gray-600">
+                      {scopeDeductible(x) !== null
+                        ? 'What the homeowner pays. Saved to the customer when you apply.'
+                        : 'Not on this estimate. Type it in the Claim numbers below.'}
+                    </p>
+                  </div>
+                  <span className="text-sm font-bold text-gray-900">
+                    {(() => {
+                      const d = parseFloat(dedInput);
+                      return Number.isFinite(d) && d > 0 ? formatCurrency(d) : '—';
+                    })()}
+                  </span>
+                </div>
               </div>
 
               <div>
