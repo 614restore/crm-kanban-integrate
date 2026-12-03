@@ -57,6 +57,7 @@ interface Extracted {
   date_completed?: string | null;
   type_of_loss?: string | null;
   breakdown?: Breakdown | null;
+  breakdown_document_id?: string | null;
   line_item_subtotal?: number | null;
   overhead_and_profit?: number | null;
   sales_tax?: number | null;
@@ -108,11 +109,71 @@ const optionsFor = (x: Extracted) => {
   return out;
 };
 
+/** The policy deductible from the scope: as printed, else what the breakdown applied across coverages. */
+const scopeDeductible = (x: Extracted | null | undefined): number | null => {
+  if (!x) return null;
+  if (typeof x.deductible === 'number' && x.deductible > 0) return x.deductible;
+  const t = x.breakdown?.deductible_total;
+  return typeof t === 'number' && t > 0 ? t : null;
+};
+
 /** Dollars and cents, with deductions in brackets the way estimates print them. */
 const usd = (n: number, deduct = false) => {
   const s = `$${Math.abs(n).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
   return deduct ? `(${s})` : s;
 };
+
+/**
+ * The main claim numbers, large, at the bottom of the review. The deductible always has a line: filled
+ * in from the estimate when it prints one, otherwise typed here (it is saved to the customer on apply).
+ */
+function KeyNumbers({ x, dedInput, setDedInput }: { x: Extracted; dedInput: string; setDedInput: (v: string) => void }) {
+  const rcv = x.replacement_cost_value ?? x.derived_replacement_cost_value ?? x.breakdown?.totals.rcv ?? null;
+  const acv = x.actual_cash_value ?? x.breakdown?.totals.acv ?? null;
+  const typed = parseFloat(dedInput);
+  const ded = Number.isFinite(typed) && typed > 0 ? typed : null;
+  const found = scopeDeductible(x);
+  // Net claim: what the estimate prints, unless a deductible was typed that the estimate didn't apply.
+  const net =
+    ded !== null && acv !== null && (found === null || Math.abs(found - ded) > 0.005)
+      ? Math.max(0, acv - ded)
+      : x.net_claim_payment ?? (acv !== null ? Math.max(0, acv - (ded ?? 0)) : null);
+  const tile = (label: string, value: number | null, tone = 'text-gray-900') => (
+    <div className="rounded-xl border border-gray-200 bg-white p-3">
+      <p className="text-xs font-medium uppercase tracking-wide text-gray-500">{label}</p>
+      <p className={`mt-1 text-2xl font-bold ${tone}`}>{value !== null ? formatCurrency(value) : '—'}</p>
+    </div>
+  );
+  return (
+    <div className="rounded-2xl border border-gray-200 bg-gray-50 p-3">
+      <p className="mb-2 text-sm font-semibold text-gray-700">Claim numbers</p>
+      <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+        {tile('Replacement Cost Value (RCV)', rcv)}
+        {tile('Actual Cash Value (ACV)', acv)}
+        <div className="rounded-xl border border-amber-300 bg-amber-50 p-3">
+          <p className="text-xs font-medium uppercase tracking-wide text-amber-800">Deductible</p>
+          {found !== null ? (
+            <p className="mt-1 text-2xl font-bold text-gray-900">{formatCurrency(found)}</p>
+          ) : (
+            <>
+              <input
+                type="number"
+                inputMode="decimal"
+                value={dedInput}
+                onChange={(e) => setDedInput(e.target.value)}
+                placeholder="Type the amount"
+                className="mt-1 w-full rounded-lg border border-amber-300 bg-white px-3 py-1.5 text-xl font-bold text-gray-900 outline-none focus:ring-2 focus:ring-amber-400/40"
+              />
+              <p className="mt-1 text-xs text-amber-800">Not printed on this estimate. Check the policy or the carrier's letter.</p>
+            </>
+          )}
+        </div>
+        {tile('Net Claim Payment', net, 'text-green-700')}
+      </div>
+      <p className="mt-2 text-xs text-gray-500">The deductible is saved to the customer when you apply.</p>
+    </div>
+  );
+}
 
 /** The estimate broken down by building / coverage, laid out like a claim summary sheet. */
 function ScopeBreakdown({ x }: { x: Extracted }) {
@@ -275,6 +336,7 @@ export default function InsuranceScopePanel({ contactId, companyId, currentProje
   const [review, setReview] = useState<Scope | null>(null);
   const [choice, setChoice] = useState('rcv');
   const [custom, setCustom] = useState('');
+  const [dedInput, setDedInput] = useState('');
   const [applying, setApplying] = useState(false);
 
   const load = useCallback(async () => {
@@ -295,6 +357,8 @@ export default function InsuranceScopePanel({ contactId, companyId, currentProje
     const opts = scope.extracted ? optionsFor(scope.extracted) : [];
     setChoice(opts[0]?.key ?? 'custom');
     setCustom('');
+    const d = scopeDeductible(scope.extracted);
+    setDedInput(d !== null ? String(d) : '');
     setReview(scope);
   };
 
@@ -388,7 +452,13 @@ export default function InsuranceScopePanel({ contactId, companyId, currentProje
     }
     setApplying(true);
     try {
-      const { error: custErr } = await supabase.from('customers').update({ project_value: picked.amount }).eq('id', contactId);
+      // The deductible from the scope goes on the customer too, so it shows with their insurance details.
+      const typed = parseFloat(dedInput);
+      const ded = Number.isFinite(typed) && typed > 0 ? Math.round(typed * 100) / 100 : null;
+      const { error: custErr } = await supabase
+        .from('customers')
+        .update({ project_value: picked.amount, ...(ded !== null ? { deductible: ded } : {}) })
+        .eq('id', contactId);
       if (custErr) throw custErr;
       await supabase
         .from('insurance_scopes')
@@ -517,7 +587,14 @@ export default function InsuranceScopePanel({ contactId, companyId, currentProje
               </div>
 
               {x.breakdown ? (
-                <ScopeBreakdown x={x} />
+                <>
+                  <ScopeBreakdown x={x} />
+                  {x.breakdown_document_id && (
+                    <p className="rounded-lg border border-green-200 bg-green-50 px-3 py-2 text-sm text-green-800">
+                      This breakdown was saved as a PDF in the customer's Documents (Insurance).
+                    </p>
+                  )}
+                </>
               ) : (
                 <>
                   {(x.carrier || x.claim_number) && (
@@ -589,7 +666,6 @@ export default function InsuranceScopePanel({ contactId, companyId, currentProje
                       ['Sales tax', x.sales_tax],
                       ['Recoverable depreciation', x.recoverable_depreciation],
                       ['Non-recoverable depreciation', x.non_recoverable_depreciation],
-                      ['Deductible', x.deductible],
                     ] as [string, number | null | undefined][]
                   )
                     .filter(([, v]) => typeof v === 'number')
@@ -614,6 +690,8 @@ export default function InsuranceScopePanel({ contactId, companyId, currentProje
                   </ul>
                 </div>
               )}
+
+              <KeyNumbers x={x} dedInput={dedInput} setDedInput={setDedInput} />
             </div>
 
             <div className="p-4 border-t border-gray-200 flex justify-end gap-2">
