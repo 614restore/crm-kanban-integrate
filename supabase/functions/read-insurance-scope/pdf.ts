@@ -302,12 +302,15 @@ export async function renderBreakdownPdf(info: PdfInfo, b: Breakdown): Promise<U
       color: rgb(0.55, 0.33, 0.0),
     },
     { label: 'Net Claim Payment', value: usd(net), fill: rgb(0.93, 0.98, 0.94), color: rgb(0.08, 0.45, 0.2) },
-    ...(b.totals.recoverable_depreciation > 0
-      ? [
-          { label: 'Recoverable Depreciation', value: usd(b.totals.recoverable_depreciation), fill: rgb(1, 1, 1), color: NAVY },
-          { label: 'Maximum Net Claim', value: usd(b.totals.max_claim), fill: TOTAL, color: NAVY },
-        ]
-      : []),
+  ]);
+
+  // The homeowner's two checks.
+  const rec = b.totals.recoverable_depreciation;
+  w.heading('Homeowner Checks');
+  w.tiles([
+    { label: 'First Check (ACV less deductible, paid now)', value: usd(net), fill: TOTAL, color: NAVY },
+    { label: 'Final Check (depreciation, when work is done)', value: usd(rec), fill: TOTAL, color: NAVY },
+    { label: 'Total to Homeowner (both checks)', value: usd(net + rec), fill: rgb(0.93, 0.98, 0.94), color: rgb(0.08, 0.45, 0.2) },
   ]);
   w.text('Prepared from the carrier estimate by TrussCTR. Verify all figures against the original estimate.', {
     size: 8,
