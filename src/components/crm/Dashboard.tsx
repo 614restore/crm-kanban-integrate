@@ -1,5 +1,6 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import ScheduleName from './ScheduleName';
+import DashboardOps from './DashboardOps';
 import { supabase } from '@/lib/supabase';
 import { useCRM, useFinancialStats, useUpcomingAppointments } from '@/lib/crmStore';
 import { computeDashboardMetrics, DASHBOARD_STAGES } from '@/lib/dashboardMetrics';
@@ -218,6 +219,9 @@ export default function Dashboard() {
           </button>
         ))}
       </div>
+
+      {/* Photos, measurements, leaderboard, work schedule, accounts receivable */}
+      <DashboardOps />
 
       {/* Main Content Grid */}
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
