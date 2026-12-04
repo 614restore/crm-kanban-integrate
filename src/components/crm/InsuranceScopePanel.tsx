@@ -170,6 +170,34 @@ function KeyNumbers({ x, dedInput, setDedInput }: { x: Extracted; dedInput: stri
         </div>
         {tile('Net Claim Payment', net, 'text-green-700')}
       </div>
+      {(() => {
+        // The homeowner's two checks: ACV less the deductible now, recoverable depreciation once the work is done.
+        const rec = x.recoverable_depreciation ?? x.breakdown?.totals.recoverable_depreciation ?? null;
+        if (net === null && rec === null) return null;
+        const total = (net ?? 0) + (rec ?? 0);
+        return (
+          <>
+            <p className="mt-3 mb-2 text-sm font-semibold text-gray-700">Homeowner checks</p>
+            <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
+              <div className="rounded-xl border border-blue-200 bg-blue-50 p-3">
+                <p className="text-xs font-medium uppercase tracking-wide text-blue-800">First check</p>
+                <p className="mt-1 text-2xl font-bold text-gray-900">{net !== null ? formatCurrency(net) : '—'}</p>
+                <p className="mt-1 text-xs text-gray-600">ACV less the deductible, paid now.</p>
+              </div>
+              <div className="rounded-xl border border-blue-200 bg-blue-50 p-3">
+                <p className="text-xs font-medium uppercase tracking-wide text-blue-800">Final check</p>
+                <p className="mt-1 text-2xl font-bold text-gray-900">{rec !== null ? formatCurrency(rec) : '—'}</p>
+                <p className="mt-1 text-xs text-gray-600">Recoverable depreciation, paid when the work is complete.</p>
+              </div>
+              <div className="rounded-xl border border-green-200 bg-green-50 p-3">
+                <p className="text-xs font-medium uppercase tracking-wide text-green-800">Total to homeowner</p>
+                <p className="mt-1 text-2xl font-bold text-green-700">{formatCurrency(total)}</p>
+                <p className="mt-1 text-xs text-gray-600">Both checks together.</p>
+              </div>
+            </div>
+          </>
+        );
+      })()}
       <p className="mt-2 text-xs text-gray-500">The deductible is saved to the customer when you apply.</p>
     </div>
   );
