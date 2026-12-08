@@ -465,3 +465,19 @@ Top-level directories: `Mobile App Development Expert/`, `api/`, `public/`, `scr
 
 ---
 <!-- vibecheck:context-engine:v2 -->
+
+## TrussCTR notes (kept by hand, below the VibeCheck section)
+
+- Web app at trussctr.614restore.com (Vercel project `crm-kanban-integrate`). Pushing `main` deploys it.
+- Vite + React 18 + TypeScript + Tailwind/shadcn, Supabase backend (`llamtjsquoqlejznmyjl`), Capacitor for the iOS shell (bundle ID `com.restore614.trussctr`).
+- Before pushing: `npm run verify` (type-check, lint, build) and `npm run test`.
+- Schema changes go in `supabase/migrations/`, never by hand in the dashboard. Every table needs RLS scoped to the user or team, so one contractor never sees another's data.
+- The Supabase `service_role` key belongs only in Edge Functions, never in client code.
+
+### ECC skills to use
+
+- `react-patterns`, `react-performance`, `typescript-patterns`, `frontend-patterns`
+- `react-testing` / `tdd-workflow` for new logic
+- `postgres-patterns`, `database-migrations`, `security-review` for Supabase work
+- `e2e-testing` for the CRM and Kanban flows
+- `delivery-gate` before a production deploy or an App Store build
