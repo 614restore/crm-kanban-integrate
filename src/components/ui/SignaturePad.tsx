@@ -1,5 +1,6 @@
 import React, { useRef, useEffect, useState, useCallback } from 'react';
-import { RotateCcw } from 'lucide-react';
+import { RotateCcw, Pen, Type, Check } from 'lucide-react';
+import { typedSignatureDataUrl } from '@/lib/typedSignature';
 
 interface SignaturePadProps {
   onSave: (dataUrl: string) => void;
@@ -12,6 +13,10 @@ export default function SignaturePad({ onSave, onClear, width = 520, height = 18
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const isDrawing = useRef(false);
   const [hasSignature, setHasSignature] = useState(false);
+  // Every signing screen offers both: sign with a finger or mouse, or type a name.
+  const [mode, setMode] = useState<'draw' | 'type'>('draw');
+  const [typedName, setTypedName] = useState('');
+  const [typedCaptured, setTypedCaptured] = useState(false);
 
   const getCtx = () => {
     const canvas = canvasRef.current;
@@ -86,8 +91,82 @@ export default function SignaturePad({ onSave, onClear, width = 520, height = 18
     onClear?.();
   };
 
+  // Switching tabs drops whatever was captured, so a drawn signature can never be submitted
+  // while the screen is showing the typed tab (or the other way round).
+  const switchMode = (next: 'draw' | 'type') => {
+    if (next === mode) return;
+    setHasSignature(false);
+    setTypedName('');
+    setTypedCaptured(false);
+    onClear?.();
+    setMode(next);
+  };
+
+  const handleTypedChange = (value: string) => {
+    setTypedName(value);
+    if (typedCaptured) {
+      setTypedCaptured(false);
+      onClear?.();
+    }
+  };
+
+  const handleUseTyped = () => {
+    const dataUrl = typedSignatureDataUrl(typedName);
+    if (!dataUrl) return;
+    onSave(dataUrl);
+    setTypedCaptured(true);
+  };
+
+  const tabClass = (active: boolean) =>
+    `flex items-center gap-1.5 px-3 py-1.5 text-sm rounded-lg border ${
+      active ? 'bg-[#1e3a5f] text-white border-[#1e3a5f]' : 'bg-white text-gray-600 border-gray-300 hover:bg-gray-50'
+    }`;
+
   return (
     <div className="space-y-2">
+      <div className="flex items-center gap-2">
+        <button type="button" onClick={() => switchMode('draw')} className={tabClass(mode === 'draw')}>
+          <Pen size={14} />
+          Draw
+        </button>
+        <button type="button" onClick={() => switchMode('type')} className={tabClass(mode === 'type')}>
+          <Type size={14} />
+          Type
+        </button>
+      </div>
+      {mode === 'type' ? (
+        <div className="space-y-2">
+          <input
+            type="text"
+            value={typedName}
+            onChange={(e) => handleTypedChange(e.target.value)}
+            placeholder="Type your full name"
+            autoComplete="off"
+            className="w-full px-3 py-2 border-2 border-gray-300 rounded-lg text-base focus:outline-none focus:border-[#1e3a5f]"
+          />
+          <div className="flex items-center justify-center border-2 border-gray-300 rounded-lg bg-white min-h-[96px] px-3 overflow-hidden">
+            <span
+              className="text-center text-[#1e3a5f] break-words"
+              style={{ fontFamily: 'Georgia, serif', fontStyle: 'italic', fontSize: typedName.length > 24 ? 26 : 38 }}
+            >
+              {typedName.trim() || <span className="text-gray-300 not-italic text-sm">Your typed signature appears here</span>}
+            </span>
+          </div>
+          <div className="flex items-center gap-3">
+            <button
+              type="button"
+              onClick={handleUseTyped}
+              disabled={!typedName.trim() || typedCaptured}
+              className="flex items-center gap-1.5 px-3 py-1.5 text-sm bg-[#1e3a5f] text-white rounded-lg hover:bg-[#152d4a] disabled:opacity-50 disabled:cursor-not-allowed"
+            >
+              <Check size={14} />
+              Use this signature
+            </button>
+            {typedCaptured && <span className="text-sm text-green-700">Signature ready</span>}
+          </div>
+        </div>
+      ) : (
+      <>
       <div className="relative border-2 border-gray-300 rounded-lg overflow-hidden bg-white" style={{ touchAction: 'none' }}>
         <canvas
           ref={canvasRef}
@@ -116,6 +195,8 @@ export default function SignaturePad({ onSave, onClear, width = 520, height = 18
           Clear
         </button>
       </div>
+      </>
+      )}
     </div>
   );
 }
