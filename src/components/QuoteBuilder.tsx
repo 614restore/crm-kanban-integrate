@@ -6,7 +6,7 @@ import {
   Package, Camera, Settings, Check, ChevronRight, Building2,
   Sparkles, Loader2, X, Plus, FileUp, Upload, Trash2,
   FolderOpen, FileDown, ToggleLeft, ToggleRight, GripVertical, RotateCcw,
-  Shield, AlertTriangle, Award
+  Shield, AlertTriangle, Award, PenLine
 } from 'lucide-react';
 import { supabase } from '@/lib/supabase';
 import { nextQuoteNumber } from '@/lib/quoteNumber';
@@ -58,7 +58,8 @@ interface QuoteBuilderProps {
   prefilledContingency?: boolean;
   onSave: (quoteId: string) => void;
   onSent?: (quoteId: string) => void;
-  onPreview: (quoteId: string, step: number) => void;
+  /** `signOnSite` opens the preview straight into the in-person Sign On Site screen. */
+  onPreview: (quoteId: string, step: number, opts?: { signOnSite?: boolean }) => void;
   onBack: () => void;
   onOpenSettings?: (tab: string) => void;
   /** Signed quotes are locked; opens a change order linked to this quote and customer. */
@@ -3755,13 +3756,13 @@ const QuoteBuilder: React.FC<QuoteBuilderProps> = ({
     );
 
 
-  const handlePreviewWithoutSaving = async () => {
+  const handlePreviewWithoutSaving = async (opts?: { signOnSite?: boolean }) => {
     if (previewingUnsaved) return;
     // A signed quote is frozen and has nothing to save: just show it. Saving rebuilds the totals and line
     // items from what the editor holds, which for a quote that was transferred in or is still loading can be
     // empty, and that zeroed a signed contract's total.
     if (quoteId && existingStatus === 'signed') {
-      onPreview(quoteId, currentStep);
+      onPreview(quoteId, currentStep, opts);
       return;
     }
     setPreviewingUnsaved(true);
@@ -3775,11 +3776,11 @@ const QuoteBuilder: React.FC<QuoteBuilderProps> = ({
       // which supports both Professional and Classic views.
       const savedId = await handleSave(false, true, true);
       if (savedId) {
-        onPreview(savedId, currentStep);
+        onPreview(savedId, currentStep, opts);
       } else if (quoteId) {
         // Save failed but we have an existing quote — open preview with last saved state
         toast.warning('Could not save latest changes. Showing last saved version.');
-        onPreview(quoteId, currentStep);
+        onPreview(quoteId, currentStep, opts);
       } else {
         toast.error(
           `Couldn't open the preview because the quote could not be saved${lastSaveError.current ? ` (${lastSaveError.current})` : ''}. Save the quote, then try again.`,
@@ -3792,6 +3793,9 @@ const QuoteBuilder: React.FC<QuoteBuilderProps> = ({
       setPreviewingUnsaved(false);
     }
   };
+
+  // Save, then open the preview already on the Sign On Site screen (customer signs in person).
+  const handleSignOnSite = () => { void handlePreviewWithoutSaving({ signOnSite: true }); };
 
   const handleCoverPhotoUpload = async (file: File) => {
     if (!file.type.startsWith('image/')) { toast.error('Please select an image file'); return; }
@@ -4458,7 +4462,11 @@ const QuoteBuilder: React.FC<QuoteBuilderProps> = ({
             <Save className="w-4 h-4" />
             <span className="hidden sm:inline">Save Draft</span>
           </button>
-          <button onClick={handlePreviewWithoutSaving} disabled={previewingUnsaved} className="flex items-center gap-2 px-4 py-2 bg-[#1e3a5f] text-white hover:bg-[#2d5a8e] rounded-xl text-sm font-medium transition-colors disabled:opacity-50">
+          <button onClick={handleSignOnSite} disabled={previewingUnsaved || existingStatus === 'signed'} title="Save, then have the customer sign in person on this device" className="flex items-center gap-2 px-4 py-2 bg-green-600 text-white hover:bg-green-700 rounded-xl text-sm font-medium transition-colors disabled:opacity-40 disabled:cursor-not-allowed">
+            <PenLine className="w-4 h-4" />
+            <span className="hidden sm:inline">Sign On Site</span>
+          </button>
+          <button onClick={() => handlePreviewWithoutSaving()} disabled={previewingUnsaved} className="flex items-center gap-2 px-4 py-2 bg-[#1e3a5f] text-white hover:bg-[#2d5a8e] rounded-xl text-sm font-medium transition-colors disabled:opacity-50">
             {previewingUnsaved ? (
               <div className="w-4 h-4 border-2 border-white border-t-transparent rounded-full animate-spin" />
             ) : (
@@ -8450,7 +8458,13 @@ const QuoteBuilder: React.FC<QuoteBuilderProps> = ({
                       <div className="bg-indigo-700 px-4 py-2.5 flex items-center gap-2">
                         <Shield className="w-4 h-4 text-white" />
                         <span className="text-sm font-bold text-white">Insurance Contingency Agreement</span>
-                        <span className="ml-auto text-xs text-indigo-200">Customer will sign</span>
+                        <span className="ml-auto flex items-center gap-2">
+                          <span className="text-xs text-indigo-200">Customer will sign</span>
+                          <button type="button" onClick={handleSignOnSite} disabled={previewingUnsaved || existingStatus === 'signed'} title="Save, then have the customer sign in person on this device"
+                            className="flex items-center gap-1 px-2.5 py-1 rounded-lg bg-white text-xs font-semibold text-indigo-700 hover:bg-gray-100 disabled:opacity-50 disabled:cursor-wait">
+                            <PenLine className="w-3.5 h-3.5" />Sign on Site
+                          </button>
+                        </span>
                       </div>
                       <div className="p-4 space-y-2.5 text-xs text-gray-600">
                         <div className="rounded-lg border border-amber-300 bg-amber-50 p-2.5 text-center">
@@ -8476,7 +8490,13 @@ const QuoteBuilder: React.FC<QuoteBuilderProps> = ({
                       <div className="bg-red-700 px-4 py-2.5 flex items-center gap-2">
                         <AlertTriangle className="w-4 h-4 text-white" />
                         <span className="text-sm font-bold text-white">3-Day Right to Cancel</span>
-                        <span className="ml-auto text-xs text-red-200">Customer will sign</span>
+                        <span className="ml-auto flex items-center gap-2">
+                          <span className="text-xs text-red-200">Customer will sign</span>
+                          <button type="button" onClick={handleSignOnSite} disabled={previewingUnsaved || existingStatus === 'signed'} title="Save, then have the customer sign in person on this device"
+                            className="flex items-center gap-1 px-2.5 py-1 rounded-lg bg-white text-xs font-semibold text-red-700 hover:bg-gray-100 disabled:opacity-50 disabled:cursor-wait">
+                            <PenLine className="w-3.5 h-3.5" />Sign on Site
+                          </button>
+                        </span>
                       </div>
                       <div className="p-4 text-xs text-gray-600 space-y-2">
                         <p>The buyer may cancel this transaction at any time prior to midnight of the third business day after the date of this transaction.</p>

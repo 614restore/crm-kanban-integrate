@@ -205,6 +205,7 @@ export default function QuotesView() {
   const [previewQuoteId, setPreviewQuoteId] = useState<string | null>(null);
   // Set when arriving from a "customer signed" notification: the preview opens the countersign window.
   const [countersignOnOpen, setCountersignOnOpen] = useState(false);
+  const [signOnSiteOnOpen, setSignOnSiteOnOpen] = useState(false);
   const [previewReturnStep, setPreviewReturnStep] = useState<number | null>(null);
   const [builderNonce, setBuilderNonce] = useState(0);
   // Inspection reports use the builder's inspection mode (contingency + 3-day cancel steps).
@@ -746,9 +747,11 @@ export default function QuotesView() {
         company={quoteCompany}
         currentUser={teamMember}
         autoOpenCountersign={countersignOnOpen}
+        autoOpenSignOnSite={signOnSiteOnOpen}
         onBack={() => {
           setPreviewQuoteId(null);
           setCountersignOnOpen(false);
+          setSignOnSiteOnOpen(false);
           // Opened from the list: go back to it. Opened from the builder: the
           // builder is still mounted underneath and returns at the same step.
           if (previewReturnStep === null) { setShowBuilder(false); loadQuotes(); }
@@ -775,7 +778,7 @@ export default function QuotesView() {
         // editQuoteId here remounted it (blank screen, back to step 1) on every Save Draft.
         onSave={() => {}}
         onSent={closeBuilder}
-        onPreview={(id, step) => { setEditingQuoteId(id); setPreviewReturnStep(step); setPreviewQuoteId(id); }}
+        onPreview={(id, step, opts) => { setEditingQuoteId(id); setPreviewReturnStep(step); setSignOnSiteOnOpen(!!opts?.signOnSite); setPreviewQuoteId(id); }}
         onBack={closeBuilder}
         onOpenSettings={() => dispatch({ type: 'SET_VIEW', payload: 'settings' })}
         onCreateChangeOrder={(q) => setChangeOrderFor(q)}

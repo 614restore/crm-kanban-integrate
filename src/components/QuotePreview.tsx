@@ -37,6 +37,8 @@ interface QuotePreviewProps {
   initialCustomer?: any;
   /** Open the countersign window as soon as the signed quote has loaded (from a "customer signed" alert). */
   autoOpenCountersign?: boolean;
+  /** Open the in-person Sign On Site screen as soon as the quote has loaded (from the builder's review step). */
+  autoOpenSignOnSite?: boolean;
 }
 
 // Mirrors DashboardView.tsx's getPrimaryVisibleTier/getPrimaryVisibleTierTotal.
@@ -59,7 +61,7 @@ const getEmailQuoteTotal = (q: Quote & { use_per_tier_items?: boolean }): number
   return tierTotal('good');
 };
 
-const QuotePreview: React.FC<QuotePreviewProps> = ({ quoteId, company, onBack, isCustomerView = false, shareToken, currentUser, isPreviewLink = false, onConvertToQuote, onEdit, initialCustomer, autoOpenCountersign = false }) => {
+const QuotePreview: React.FC<QuotePreviewProps> = ({ quoteId, company, onBack, isCustomerView = false, shareToken, currentUser, isPreviewLink = false, onConvertToQuote, onEdit, initialCustomer, autoOpenCountersign = false, autoOpenSignOnSite = false }) => {
   const previewIframeRef = useRef<HTMLIFrameElement>(null);
   const viewTrackedRef = useRef(false);
   const [quote, setQuote] = useState<any>(null);
@@ -132,6 +134,20 @@ const QuotePreview: React.FC<QuotePreviewProps> = ({ quoteId, company, onBack, i
       setShowContractorSign(true);
     }
   }, [autoOpenCountersign, isCustomerView, quote]);
+
+  // Arriving from the builder's "Sign on Site" button: open the in-person signing screen once the quote has
+  // loaded, unless it is already signed (the toolbar button is hidden then too).
+  const autoOpenedSignOnSiteRef = useRef(false);
+  useEffect(() => {
+    if (!autoOpenSignOnSite || autoOpenedSignOnSiteRef.current || isCustomerView || !quote) return;
+    autoOpenedSignOnSiteRef.current = true;
+    if (quote.status === 'signed') return;
+    setSignOnSiteContractorSig(null);
+    setSignOnSiteContractorName(currentUser?.full_name || company.name || '');
+    setSignOnSiteAgreementSig(null);
+    setSignOnSiteStep('contractor');
+    setShowSignOnSite(true);
+  }, [autoOpenSignOnSite, isCustomerView, quote]);
   // Tracks whether the saved contractor signature image failed to render (a
   // stale/broken storage URL, etc.) -- lets the re-sign option surface even
   // when contractor_signature_data is technically present but not actually
