@@ -4354,6 +4354,23 @@ const QuoteBuilder: React.FC<QuoteBuilderProps> = ({
         setAutoSaveStatus('idle');
         console.error('[QuoteBuilder] silent save failed:', err?.message, err);
         lastSaveError.current = err?.message ?? 'unknown error';
+        // Signed somewhere else (on the phone, say) while this editor sat open,
+        // so the status loaded with the page is stale and autosave kept firing
+        // into a quote the server will never accept — once per keystroke.
+        // Catch up to what the server says, which also stops autosave and
+        // disables the Save button, and skip the tail below: clicking Save
+        // fails in exactly the same way, so it is advice that cannot work.
+        if (
+          typeof err?.message === 'string' &&
+          err.message.includes('has been signed')
+        ) {
+          setExistingStatus('signed');
+          toast.error(err.message, {
+            id: 'quote-autosave-failed',
+            duration: 12000,
+          });
+          return null;
+        }
         // Always say so: a quiet failure is how photos went missing after a refresh.
         toast.error(
           `Auto-save failed — your latest changes are not saved${err?.message ? ` (${err.message})` : ''}. Click Save, or keep this page open and try again.`,
