@@ -50,6 +50,7 @@ const FinancialDashboard = lazyScreen(() => import('./crm/FinancialDashboard'));
 const InvoicesPage = lazyScreen(() => import('./crm/InvoicesPage'));
 const TeamView = lazyScreen(() => import('./crm/TeamView'));
 const AutomationsView = lazyScreen(() => import('./crm/AutomationsView'));
+const AIBotsView = lazyScreen(() => import('./crm/AIBotsView'));
 const SettingsView = lazyScreen(() => import('./crm/SettingsView'));
 const AIAssistant = lazyScreen(() => import('./crm/AIAssistant'));
 const SuppliersView = lazyScreen(() => import('./crm/SuppliersView'));
@@ -199,6 +200,8 @@ function ViewRouter() {
         return <TeamView />;
       case 'automations':
         return <AutomationsView />;
+      case 'ai-bots':
+        return <AIBotsView />;
       case 'suppliers':
         return <SuppliersView />;
       // Quotes replaced Estimates; older links and saved views still land here.

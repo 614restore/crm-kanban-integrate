@@ -11,7 +11,7 @@ const IN_APP_KEY = 'trusscenter_in_app';
 
 const VIEWS: ViewType[] = [
   'dashboard', 'pipeline', 'contacts', 'communications', 'calendar', 'documents',
-  'financial', 'invoices', 'expenses', 'team', 'automations', 'settings', 'suppliers',
+  'financial', 'invoices', 'expenses', 'team', 'automations', 'ai-bots', 'settings', 'suppliers',
   'quotes', 'storm-search', 'work-orders', 'material-orders', 'reports', 'ai-assistant',
   'insurance-tracking', 'supplement-tracking', 'crew-schedule', 'equipment',
   'commission-payroll', 'sales-analytics', 'inspections', 'projects', 'document-templates',

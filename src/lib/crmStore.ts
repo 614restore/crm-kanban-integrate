@@ -68,6 +68,7 @@ export type ViewType =
   | 'expenses'
   | 'team'
   | 'automations'
+  | 'ai-bots'
   | 'settings'
   | 'suppliers'
   | 'estimates'
