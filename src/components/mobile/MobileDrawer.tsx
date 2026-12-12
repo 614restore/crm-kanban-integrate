@@ -44,6 +44,7 @@ const navItems: NavItem[] = [
   { id: 'team',                label: 'Team',             icon: <UserCog size={20} />,          group: 'Admin', requiresPermission: 'team' },
   { id: 'automations',         label: 'Automations',      icon: <Zap size={20} />,              group: 'Admin' },
   { id: 'ai-assistant',        label: 'AI Assistant',     icon: <Bot size={20} />,              group: 'Admin' },
+  { id: 'ai-bots',             label: 'AI Bots',          icon: <Bot size={20} />,              group: 'Admin' },
   { id: 'settings',            label: 'Settings',         icon: <Settings size={20} />,         group: 'Admin' },
 ];
 

@@ -34,7 +34,7 @@ const clean = (s: string) =>
     .replace(/[→]/g, '->')
     .replace(/[≥]/g, '>=')
     .replace(/[≤]/g, '<=')
-    .replace(/[^\x20-\x7E -ÿ–—•…€]/g, '');
+    .replace(/[^\x20-\x7E\u00A0-\u00FF\u2013\u2014\u2022\u2026\u20AC]/g, '');
 
 const usd = (n: number, deduct = false) => {
   const s = `$${Math.abs(n).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;

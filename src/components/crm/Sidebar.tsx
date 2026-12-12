@@ -102,6 +102,7 @@ const sections: NavSection[] = [
     items: [
       { id: 'communications', label: 'Messages', icon: <MessageSquare size={20} /> },
       { id: 'automations', label: 'Automation', icon: <Zap size={20} /> },
+      { id: 'ai-bots', label: 'AI Bots', icon: <Bot size={20} /> },
     ],
   },
 ];
