@@ -5,6 +5,7 @@ import { Bot, Check, Copy, Link2, Loader2, MessageSquare, Mail, Play, RefreshCw,
 import { supabase } from '@/lib/supabase';
 import { useAuth } from '@/lib/authContext';
 import { useCRM } from '@/lib/crmStore';
+import WinBackBotSection from './WinBackBotSection';
 
 /*
  * AI Bots: the Pipeline Watchdog (customers whose job has gone quiet, with a suggested next step and a
@@ -256,7 +257,7 @@ export default function AIBotsView() {
         <div className="min-w-0">
           <h1 className="text-2xl font-bold text-gray-900 flex items-center gap-2"><Bot className="text-blue-600" /> AI Bots</h1>
           <p className="text-gray-600 mt-1 text-sm">
-            Two helpers run every morning. They never message a customer, move a customer or post anything: they find what needs attention and draft the words, and you decide.
+            Helpers that run every morning. The Watchdog and lead content never message a customer or post anything: they find what needs attention and draft the words, and you decide. The Win-Back Bot emails past customers only when you send its emails, or when a manager turns on automatic sending.
           </p>
         </div>
         {isAdmin && (
@@ -360,6 +361,14 @@ export default function AIBotsView() {
           </ul>
         )}
       </section>
+
+      {/* Win-Back Bot: managers and owners set it up; everyone sends their own customers' emails */}
+      <WinBackBotSection
+        companyId={companyId}
+        isManager={isManager}
+        myMemberId={myMemberId}
+        onOpenCustomer={(id) => dispatch({ type: 'SELECT_CONTACT', payload: id })}
+      />
 
       {/* Lead capture + settings: owners and admins */}
       {isAdmin ? (
