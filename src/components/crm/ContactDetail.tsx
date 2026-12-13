@@ -61,6 +61,7 @@ import JobCostsPanel from './JobCostsPanel';
 import HailTracePanel from './HailTracePanel';
 import CustomerClaimHeader from './CustomerClaimHeader';
 import CountersignBanner from './CountersignBanner';
+import WinBackOfferBanner from './WinBackOfferBanner';
 import ScheduleName from './ScheduleName';
 import NextAppointmentCard from './NextAppointmentCard';
 import { formatLossDate } from '@/lib/claimStorm';
@@ -2024,6 +2025,7 @@ export default function ContactDetail() {
       <div className="flex-1 overflow-auto p-4 sm:p-6">
         <NextAppointmentCard contactId={contact.id} />
         <CountersignBanner contactId={contact.id} />
+        <WinBackOfferBanner contactId={contact.id} />
 
         {/* Persistent alert for every signed-but-not-yet-approved change order */}
         {contactChangeOrders
