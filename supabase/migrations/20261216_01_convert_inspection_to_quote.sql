@@ -84,9 +84,16 @@ $function$;
 comment on function public.convert_inspection_to_quote(uuid) is
   'Creates a retail (tiered) draft quote from an inspection report, carrying its photos over. Raises if the source is not an inspection report.';
 
--- Same audience as duplicate_quote: signed-in users, and the service role for jobs.
--- Deliberately not granted to anon or PUBLIC.
+-- Signed-in users and the service role for jobs; not anon, not PUBLIC.
+--
+-- The revoke from anon is not redundant. This backend carries ALTER DEFAULT PRIVILEGES
+-- on schema public granting EXECUTE to anon on every function created there, so a new
+-- function arrives callable by the customer-portal role unless it is taken away by
+-- name -- revoking from PUBLIC does not reach a direct grant. Nothing is exposed either
+-- way, since SECURITY INVOKER means an anon caller's RLS hides every quote and the
+-- lookup just raises 'not found', but the customer portal has no business calling this.
 revoke all on function public.convert_inspection_to_quote(uuid) from public;
+revoke all on function public.convert_inspection_to_quote(uuid) from anon;
 grant execute on function public.convert_inspection_to_quote(uuid) to authenticated, service_role;
 
 notify pgrst, 'reload schema';
