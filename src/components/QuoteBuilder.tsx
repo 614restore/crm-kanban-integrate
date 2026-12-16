@@ -4354,10 +4354,19 @@ const QuoteBuilder: React.FC<QuoteBuilderProps> = ({
         setAutoSaveStatus('idle');
         console.error('[QuoteBuilder] silent save failed:', err?.message, err);
         lastSaveError.current = err?.message ?? 'unknown error';
-        // Always say so: a quiet failure is how photos went missing after a refresh.
+        // A locked quote — signed, or opened by the customer — refuses the write by design, and will
+        // refuse it again: Save takes this very code path, so "click Save, or try again" is advice
+        // that cannot work. Those errors already explain the situation and what to do instead, so
+        // show them on their own.
+        const refusedByDesign =
+          typeof err?.message === 'string' &&
+          /locked and your (?:\w+ )?changes were not saved/.test(err.message);
+        // Always say so otherwise: a quiet failure is how photos went missing after a refresh.
         toast.error(
-          `Auto-save failed — your latest changes are not saved${err?.message ? ` (${err.message})` : ''}. Click Save, or keep this page open and try again.`,
-          { id: 'quote-autosave-failed', duration: 10000 },
+          refusedByDesign
+            ? err.message
+            : `Auto-save failed — your latest changes are not saved${err?.message ? ` (${err.message})` : ''}. Click Save, or keep this page open and try again.`,
+          { id: 'quote-autosave-failed', duration: refusedByDesign ? 12000 : 10000 },
         );
       } else {
         toast.error(err.message || 'Failed to save quote');
