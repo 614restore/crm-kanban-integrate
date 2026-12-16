@@ -61,7 +61,6 @@ import JobCostsPanel from './JobCostsPanel';
 import HailTracePanel from './HailTracePanel';
 import CustomerClaimHeader from './CustomerClaimHeader';
 import CountersignBanner from './CountersignBanner';
-import WinBackOfferBanner from './WinBackOfferBanner';
 import ScheduleName from './ScheduleName';
 import NextAppointmentCard from './NextAppointmentCard';
 import { formatLossDate } from '@/lib/claimStorm';
@@ -154,6 +153,7 @@ import {
   Receipt,
   FileCheck,
   AlertTriangle,
+  ArrowRightLeft,
 } from 'lucide-react';
 import { formatFullAddress } from '@/lib/formatAddress';
 
@@ -1242,6 +1242,28 @@ export default function ContactDetail() {
     }
   };
 
+  /**
+   * The inspection report is the walk of the roof; the retail quote is what it is worth.
+   * Converting makes the second from the first so the elevation photos come with it rather
+   * than being shot again — the copied rows point at the same files, so nothing is
+   * re-uploaded. The quote arrives as a draft with no line items, which is the point: the
+   * report never had any, and the rep prices the work.
+   */
+  const convertInspectionToQuote = async (q: QuoteSummary) => {
+    try {
+      const { data: newId, error } = await supabase.rpc('convert_inspection_to_quote', { p_quote_id: q.id });
+      if (error) throw error;
+      setQuotesVersion((v) => v + 1);
+      toast.success(`${q.quoteNumber} converted to a retail quote`, {
+        duration: 10000,
+        description: 'The photos came over. Add the line items and send it.',
+        action: { label: 'Open quote', onClick: () => openQuote(newId as string) },
+      });
+    } catch (err: any) {
+      toast.error('Could not convert to a quote: ' + (err.message || 'unknown error'), { duration: 8000 });
+    }
+  };
+
   const archiveContactQuote = async (q: QuoteSummary) => {
     const { error } = await supabase
       .from('quotes')
@@ -2025,7 +2047,6 @@ export default function ContactDetail() {
       <div className="flex-1 overflow-auto p-4 sm:p-6">
         <NextAppointmentCard contactId={contact.id} />
         <CountersignBanner contactId={contact.id} />
-        <WinBackOfferBanner contactId={contact.id} />
 
         {/* Persistent alert for every signed-but-not-yet-approved change order */}
         {contactChangeOrders
@@ -5170,6 +5191,9 @@ export default function ContactDetail() {
             <button role="menuitem" className={item} onClick={run(() => copyQuoteLink(q.id))}><Link2 size={15} className="text-gray-400" /> Copy share link</button>
             <button role="menuitem" className={item} onClick={run(() => runQuoteAction('send', q.id))}><Send size={15} className="text-gray-400" /> Email to customer</button>
             <button role="menuitem" className={item} onClick={run(() => duplicateContactQuote(q))}><Copy size={15} className="text-gray-400" /> Duplicate</button>
+            {quoteExtras[q.id]?.projectType === 'inspection_report' && (
+              <button role="menuitem" className={item} onClick={run(() => convertInspectionToQuote(q))}><ArrowRightLeft size={15} className="text-blue-500" /> Convert to retail quote</button>
+            )}
             {q.status === 'signed' && (
               <button role="menuitem" className={item} onClick={run(() => openChangeOrderForQuote(q))}><Pencil size={15} className="text-amber-500" /> Create change order</button>
             )}

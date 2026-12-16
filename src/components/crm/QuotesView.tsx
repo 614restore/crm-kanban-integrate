@@ -23,7 +23,7 @@ import {
   FileText, Plus, Search, Trash2, X, Save, User, Send, Link2, Eye, ChevronDown,
   Home, Wrench, Hammer, Sun, Droplets, Layers, Grid3x3,
   Scroll, Tablet, PackageOpen, Box, ClipboardList, DollarSign, Archive, ArchiveRestore, Shield,
-  MoreVertical, Copy, Pencil, Receipt, FolderOpen,
+  MoreVertical, Copy, Pencil, Receipt, FolderOpen, ArrowRightLeft,
 } from 'lucide-react';
 
 // ── QuoteMGR-parity quote builder for web ─────────────────────────────────
@@ -205,7 +205,6 @@ export default function QuotesView() {
   const [previewQuoteId, setPreviewQuoteId] = useState<string | null>(null);
   // Set when arriving from a "customer signed" notification: the preview opens the countersign window.
   const [countersignOnOpen, setCountersignOnOpen] = useState(false);
-  const [signOnSiteOnOpen, setSignOnSiteOnOpen] = useState(false);
   const [previewReturnStep, setPreviewReturnStep] = useState<number | null>(null);
   const [builderNonce, setBuilderNonce] = useState(0);
   // Inspection reports use the builder's inspection mode (contingency + 3-day cancel steps).
@@ -488,6 +487,36 @@ export default function QuotesView() {
     }
   };
 
+  /**
+   * The inspection report is the walk of the roof; the retail quote is what it is worth.
+   * This makes the second from the first so the elevation photos come with it instead of
+   * being shot again — the copied photo rows point at the same files, so nothing is
+   * re-uploaded. The quote arrives as a priced-from-scratch draft: the report never
+   * carries line items, which is the point, the rep prices it.
+   */
+  const handleConvertToQuote = async (q: QuoteRow) => {
+    try {
+      const { data: newId, error } = await supabase.rpc('convert_inspection_to_quote', { p_quote_id: q.id });
+      if (error) throw error;
+      await loadQuotes();
+      toast.success(`Inspection report ${q.quote_number} converted to a retail quote`, {
+        duration: 10000,
+        description: 'The photos came over. Add the line items and send it.',
+        action: {
+          label: 'Open quote',
+          onClick: () => {
+            // openEdit reads the row it just loaded to decide the builder mode; the new
+            // quote is no longer an inspection report, so this opens the normal builder.
+            openEdit(newId as string);
+            setBuilderInspection(false);
+          },
+        },
+      });
+    } catch (err: any) {
+      toast.error('Could not convert to a quote: ' + (err.message || 'unknown error'), { duration: 8000 });
+    }
+  };
+
   // The change order belongs to the quote's customer, in this company's account.
   const changeOrderContact = changeOrderFor?.customerId
     ? state.contacts.find((c) => c.id === changeOrderFor.customerId)
@@ -747,11 +776,9 @@ export default function QuotesView() {
         company={quoteCompany}
         currentUser={teamMember}
         autoOpenCountersign={countersignOnOpen}
-        autoOpenSignOnSite={signOnSiteOnOpen}
         onBack={() => {
           setPreviewQuoteId(null);
           setCountersignOnOpen(false);
-          setSignOnSiteOnOpen(false);
           // Opened from the list: go back to it. Opened from the builder: the
           // builder is still mounted underneath and returns at the same step.
           if (previewReturnStep === null) { setShowBuilder(false); loadQuotes(); }
@@ -778,7 +805,7 @@ export default function QuotesView() {
         // editQuoteId here remounted it (blank screen, back to step 1) on every Save Draft.
         onSave={() => {}}
         onSent={closeBuilder}
-        onPreview={(id, step, opts) => { setEditingQuoteId(id); setPreviewReturnStep(step); setSignOnSiteOnOpen(!!opts?.signOnSite); setPreviewQuoteId(id); }}
+        onPreview={(id, step) => { setEditingQuoteId(id); setPreviewReturnStep(step); setPreviewQuoteId(id); }}
         onBack={closeBuilder}
         onOpenSettings={() => dispatch({ type: 'SET_VIEW', payload: 'settings' })}
         onCreateChangeOrder={(q) => setChangeOrderFor(q)}
@@ -988,6 +1015,9 @@ export default function QuotesView() {
             <button role="menuitem" className={item} onClick={run(() => handleCopyLink(q))}><Link2 size={15} className="text-gray-400" /> Copy share link</button>
             <button role="menuitem" className={item} onClick={run(() => handleSendQuote(q))}><Send size={15} className="text-gray-400" /> Email to customer</button>
             <button role="menuitem" className={item} onClick={run(() => handleDuplicate(q))}><Copy size={15} className="text-gray-400" /> Duplicate</button>
+            {q.project_type === 'inspection_report' && (
+              <button role="menuitem" className={item} onClick={run(() => handleConvertToQuote(q))}><ArrowRightLeft size={15} className="text-blue-500" /> Convert to retail quote</button>
+            )}
             {q.status === 'signed' && (
               <button role="menuitem" className={item} onClick={run(() => setChangeOrderFor({ id: q.id, quoteNumber: q.quote_number, customerId: q.customer_id || q.contact_id }))}><Pencil size={15} className="text-amber-500" /> Create change order</button>
             )}
