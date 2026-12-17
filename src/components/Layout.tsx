@@ -32,19 +32,30 @@ async function registerPushToken() {
           .maybeSingle();
 
         const companyId = profileRow ? (profileRow as any).company_id : null;
+        // device_tokens.company_id is NOT NULL, and its row-level policy matches
+        // the company on team_members, so a token with no company cannot be stored.
+        if (!companyId) {
+          console.warn('[Push] No company on this profile; token not registered.');
+          return;
+        }
 
-        // Cast to any: device_tokens is not yet in the generated types —
-        // it will be added after the 002_create_device_tokens migration is run.
-        await (supabase.from('device_tokens') as any).upsert(
+        // The table is company_id / token / platform, keyed by a unique token:
+        // this used to send a user_id column that does not exist and name a
+        // user_id,token conflict target that does not either, so every
+        // registration failed and no device was ever reachable.
+        // Cast to any: device_tokens is not in the generated types.
+        const { error } = await (supabase.from('device_tokens') as any).upsert(
           {
-            user_id:    user.id,
             company_id: companyId,
             token,
             platform:   Capacitor.getPlatform(),
             updated_at: new Date().toISOString(),
           },
-          { onConflict: 'user_id,token' }
+          { onConflict: 'token' }
         );
+        // upsert reports its failure in the result rather than throwing, so the
+        // catch below never saw any of this.
+        if (error) console.warn('[Push] Token registration failed:', error.message);
       } catch (err) {
         console.warn('[Push] Token registration failed:', err);
       }

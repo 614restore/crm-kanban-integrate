@@ -55,6 +55,39 @@ export function useNotificationFeed() {
 
   useEffect(() => { load(); }, [load]);
 
+  // The bell used to load once per page load and never again, so an alert that
+  // arrived while the app was open — a customer opening or signing a quote —
+  // stayed invisible until a full reload. Two refreshes cover it: Postgres
+  // changes while the tab sits open, and a refetch whenever the window comes
+  // back to the foreground, which also recovers from a dropped socket.
+  useEffect(() => {
+    if (!companyId) return;
+    const channel = supabase
+      .channel(`notification-feed:${companyId}`)
+      .on(
+        'postgres_changes' as any,
+        {
+          event: '*',
+          schema: 'public',
+          table: 'notifications',
+          filter: `company_id=eq.${companyId}`,
+        } as any,
+        () => { load(); },
+      )
+      .subscribe();
+    return () => { supabase.removeChannel(channel); };
+  }, [companyId, load]);
+
+  useEffect(() => {
+    const refresh = () => { if (document.visibilityState === 'visible') load(); };
+    window.addEventListener('focus', refresh);
+    document.addEventListener('visibilitychange', refresh);
+    return () => {
+      window.removeEventListener('focus', refresh);
+      document.removeEventListener('visibilitychange', refresh);
+    };
+  }, [load]);
+
   const items = useMemo<FeedNotification[]>(() => {
     const dbIds = new Set(dbRows.map((n) => n.id));
     const fromDb: FeedNotification[] = dbRows.map((n) => {
