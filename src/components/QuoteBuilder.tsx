@@ -3756,6 +3756,10 @@ const QuoteBuilder: React.FC<QuoteBuilderProps> = ({
     );
 
 
+  // A signed quote is frozen for everyone except an owner, who can still add or remove line items and save.
+  const isOwner = currentUser?.role === 'owner';
+  const itemsLocked = existingStatus === 'signed' && !isOwner;
+
   const handlePreviewWithoutSaving = async (opts?: { signOnSite?: boolean }) => {
     if (previewingUnsaved) return;
     // A signed quote is frozen and has nothing to save: just show it. Saving rebuilds the totals and line
@@ -3855,6 +3859,12 @@ const QuoteBuilder: React.FC<QuoteBuilderProps> = ({
       }
       if (lineItems.length === 0 && projectType !== 'inspection_report') {
         toast.error('This quote is signed and the editor has no line items loaded, so nothing was saved. Reload the page and try again.');
+        return null;
+      }
+      // Owners only (the Save button is disabled for everyone else): ask before an explicit Save, since this
+      // rewrites the line items and total the customer signed. Sending and background saves don't ask.
+      if (isOwner && !andSend &&
+          !window.confirm('This quote is signed. Saving will change its line items and total, which the customer already signed. Save these changes?')) {
         return null;
       }
     }
@@ -4458,7 +4468,7 @@ const QuoteBuilder: React.FC<QuoteBuilderProps> = ({
               <ArrowRight className="w-4 h-4" />
             </button>
           </div>
-          <button onClick={() => handleSave(false)} disabled={saving || existingStatus === 'signed'} className="flex items-center gap-2 px-4 py-2 bg-gray-100 hover:bg-gray-200 rounded-xl text-sm font-medium transition-colors disabled:opacity-40 disabled:cursor-not-allowed">
+          <button onClick={() => handleSave(false)} disabled={saving || itemsLocked} className="flex items-center gap-2 px-4 py-2 bg-gray-100 hover:bg-gray-200 rounded-xl text-sm font-medium transition-colors disabled:opacity-40 disabled:cursor-not-allowed">
             <Save className="w-4 h-4" />
             <span className="hidden sm:inline">Save Draft</span>
           </button>
@@ -4482,7 +4492,9 @@ const QuoteBuilder: React.FC<QuoteBuilderProps> = ({
         <div className="flex items-center gap-3 bg-amber-50 border border-amber-200 rounded-xl px-4 py-3 mb-4">
           <span className="text-amber-700 text-lg">🔒</span>
           <p className="text-sm font-medium text-amber-800 flex-1">
-            This quote has been signed and is locked. To make changes, create a Change Order.
+            {isOwner
+              ? 'This quote has been signed. As an owner you can still add or remove line items on the Line Items step, then press Save. A Change Order is the cleaner record for a change of scope.'
+              : 'This quote has been signed and is locked. Only an owner can change its line items. To make changes, create a Change Order.'}
           </p>
           {onCreateChangeOrder && quoteId && (
             <button
@@ -5398,7 +5410,7 @@ const QuoteBuilder: React.FC<QuoteBuilderProps> = ({
         )}
 
         {renderStep === 5 && !invoiceMode && (
-          <div className="space-y-4">
+          <fieldset disabled={itemsLocked} className={`min-w-0 border-0 p-0 m-0 space-y-4 ${itemsLocked ? 'opacity-60 pointer-events-none select-none' : ''}`}>
 
             {/* ── Measurement summary — pinned at the top so it's visible without
                  scrolling down to the Import Measurements card below ── */}
@@ -8280,7 +8292,7 @@ const QuoteBuilder: React.FC<QuoteBuilderProps> = ({
               onApply={handleApplyPricingPreset}
               onRevert={handleRevertToCompanyPricing}
             />
-          </div>
+          </fieldset>
         )}
 
         {/* Step 3: Photos */}
