@@ -23,6 +23,17 @@ const startOf = (p: Period, now = new Date()) => {
 const dayKey = (d: Date) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
 const initials = (name: string) => name.split(/\s+/).filter(Boolean).slice(0, 2).map((s) => s[0]?.toUpperCase()).join('') || '?';
 
+// Receivables split by how firm the money is. Shown together they overstated
+// what was actually owed: an unsigned quote is not a receivable at all, and a
+// signed job with no invoice is owed but not yet billed.
+const AR_VIEWS = [
+  { id: 'signed',   label: 'Signed jobs',     caption: 'Signed, not yet invoiced' },
+  { id: 'invoices', label: 'Unpaid invoices', caption: 'Invoiced, awaiting payment' },
+  { id: 'unsigned', label: 'Unsigned quotes', caption: 'Out with the customer — nothing agreed yet' },
+] as const;
+
+type ArView = (typeof AR_VIEWS)[number]['id'];
+
 const AGE_BUCKETS = [
   { id: 'current', label: 'Current', color: 'bg-green-500', text: 'text-green-700' },
   { id: '1-30', label: '1–30 days', color: 'bg-yellow-400', text: 'text-yellow-700' },
@@ -44,6 +55,8 @@ export default function DashboardOps() {
   const [crew, setCrew] = useState<any[]>([]);
   const [invoices, setInvoices] = useState<any[]>([]);
   const [payments, setPayments] = useState<{ quote_id: string | null; amount: number }[]>([]);
+  const [unsigned, setUnsigned] = useState<{ id: string; at: string; value: number }[]>([]);
+  const [arView, setArView] = useState<ArView>('signed');
 
   useEffect(() => {
     if (!companyId) return;
@@ -51,7 +64,7 @@ export default function DashboardOps() {
     const load = async () => {
       const now = new Date();
       const today = new Date(now.getFullYear(), now.getMonth(), now.getDate()).toISOString();
-      const [photoRes, docPhotoRes, memberRes, quoteRes, woRes, invRes, crewRes, payRes] = await Promise.all([
+      const [photoRes, docPhotoRes, memberRes, quoteRes, woRes, invRes, crewRes, payRes, unsignedRes] = await Promise.all([
         supabase
           .from('quote_photos')
           .select('id, quotes!inner(company_id)', { count: 'exact', head: true })
@@ -79,6 +92,13 @@ export default function DashboardOps() {
           .eq('company_id', companyId),
         supabase.from('crew_schedules').select('id, status, scheduled_date, updated_at').eq('company_id', companyId),
         supabase.from('payments').select('quote_id, amount').eq('company_id', companyId),
+        // Quotes out with a customer and not agreed to. Drafts are not out yet,
+        // and expired or declined ones are not coming back, so neither counts.
+        supabase
+          .from('quotes')
+          .select('id, status, good_total, better_total, best_total, selected_tier, include_better, include_best, use_manual_totals, manual_good_total, manual_better_total, manual_best_total, sent_at, created_at, is_inspection_report')
+          .eq('company_id', companyId)
+          .in('status', ['sent', 'viewed', 'revision_requested']),
       ]);
       if (cancelled) return;
       setPhotosToday((photoRes.count ?? 0) + (docPhotoRes.count ?? 0));
@@ -99,6 +119,16 @@ export default function DashboardOps() {
       setInvoices((invRes.data as any[]) ?? []);
       setCrew((crewRes.data as any[]) ?? []);
       setPayments(((payRes.data as any[]) ?? []).map((p) => ({ quote_id: p.quote_id, amount: Number(p.amount) || 0 })));
+      setUnsigned(
+        ((unsignedRes.data as any[]) ?? [])
+          .filter((q) => !q.is_inspection_report)
+          .map((q) => ({
+            id: q.id as string,
+            // A quote can reach 'viewed' without a sent_at stamp, so fall back.
+            at: (q.sent_at ?? q.created_at) as string,
+            value: quoteContractValue(toQuoteSummary(q)),
+          })),
+      );
     };
     void load();
     const timer = window.setInterval(load, 120000);
@@ -164,9 +194,16 @@ export default function DashboardOps() {
     return { completedYesterday, workingToday, outlook };
   }, [workOrders, crew]);
 
-  // Accounts receivable by age (days past the due date).
+  // Accounts receivable by age (days past the due date), kept apart by how firm
+  // the money is so the headline figure is not a mix of billed, contracted and
+  // merely hoped-for work.
   const receivable = useMemo(() => {
-    const sums: Record<string, number> = Object.fromEntries(AGE_BUCKETS.map((b) => [b.id, 0]));
+    const blank = (): Record<string, number> => Object.fromEntries(AGE_BUCKETS.map((b) => [b.id, 0]));
+    const bucketFor = (late: number) =>
+      late <= 0 ? 'current' : late <= 30 ? '1-30' : late <= 60 ? '31-60' : late <= 90 ? '61-90' : '90+';
+    const sumOf = (s: Record<string, number>) => Object.values(s).reduce((a, b) => a + b, 0);
+
+    const sums: Record<string, number> = blank();
     const now = Date.now();
     for (const inv of invoices) {
       const status = String(inv.status ?? '').toLowerCase();
@@ -178,10 +215,10 @@ export default function DashboardOps() {
       if (!balance) continue;
       const due = inv.due_date ?? inv.issued_date;
       const late = due ? Math.floor((now - new Date(due).getTime()) / 86400000) : 0;
-      const bucket = late <= 0 ? 'current' : late <= 30 ? '1-30' : late <= 60 ? '31-60' : late <= 90 ? '61-90' : '90+';
-      sums[bucket] += balance;
+      sums[bucketFor(late)] += balance;
     }
     // Signed jobs with no invoice yet: contract value less payments received, aged from the signing date.
+    const signedSums: Record<string, number> = blank();
     const invoiced = new Set(invoices.map((i) => i.quote_id).filter(Boolean));
     const paidByQuote = new Map<string, number>();
     for (const p of payments) if (p.quote_id) paidByQuote.set(p.quote_id, (paidByQuote.get(p.quote_id) ?? 0) + p.amount);
@@ -189,13 +226,28 @@ export default function DashboardOps() {
       if (!q.signed || invoiced.has(q.id) || q.stage === 'paid') continue;
       const balance = Math.max(0, q.value - (paidByQuote.get(q.id) ?? 0));
       if (!balance) continue;
+      // Nothing is late until it has been billed, so a signed job gets 30 days
+      // before it starts ageing — as it always has.
       const age = Math.floor((now - new Date(q.signed).getTime()) / 86400000);
-      const bucket = age <= 30 ? 'current' : age <= 60 ? '1-30' : age <= 90 ? '31-60' : age <= 120 ? '61-90' : '90+';
-      sums[bucket] += balance;
+      signedSums[bucketFor(age - 30)] += balance;
     }
-    const total = Object.values(sums).reduce((a, b) => a + b, 0);
-    return { sums, total };
-  }, [invoices, sold, payments]);
+    // Quotes still out with a customer. Aged from the send, on the same 30-day
+    // grace, and never added to the other two: there is no agreement behind it.
+    const unsignedSums: Record<string, number> = blank();
+    for (const q of unsigned) {
+      if (!q.value) continue;
+      const age = q.at ? Math.floor((now - new Date(q.at).getTime()) / 86400000) : 0;
+      unsignedSums[bucketFor(age - 30)] += q.value;
+    }
+    return {
+      invoices: { sums, total: sumOf(sums) },
+      signed:   { sums: signedSums, total: sumOf(signedSums) },
+      unsigned: { sums: unsignedSums, total: sumOf(unsignedSums) },
+    };
+  }, [invoices, sold, payments, unsigned]);
+
+  const arCurrent = receivable[arView];
+  const arCaption = AR_VIEWS.find((v) => v.id === arView)?.caption ?? '';
 
   const card = 'bg-white rounded-xl border border-gray-200 shadow-sm';
   const go = (view: string) => dispatch({ type: 'SET_VIEW', payload: view as any });
@@ -318,13 +370,30 @@ export default function DashboardOps() {
             </button>
           </div>
           <div className="p-5">
-            <p className="text-sm text-gray-500">Unpaid invoices and signed jobs not yet paid</p>
-            <p className="text-3xl font-bold text-gray-900">{formatCurrency(receivable.total)}</p>
-            {receivable.total > 0 && (
+            <div className="flex gap-1 p-1 bg-gray-100 rounded-lg" role="tablist" aria-label="Receivables view">
+              {AR_VIEWS.map((v) => (
+                <button
+                  key={v.id}
+                  type="button"
+                  role="tab"
+                  aria-selected={arView === v.id}
+                  onClick={() => setArView(v.id)}
+                  className={`flex-1 px-2 py-1.5 text-xs font-medium rounded-md transition-colors ${
+                    arView === v.id ? 'bg-white text-gray-900 shadow-sm' : 'text-gray-600 hover:text-gray-900'
+                  }`}
+                >
+                  {v.label}
+                  <span className="block font-normal text-[11px] text-gray-500">{formatCurrency(receivable[v.id].total)}</span>
+                </button>
+              ))}
+            </div>
+            <p className="mt-4 text-sm text-gray-500">{arCaption}</p>
+            <p className="text-3xl font-bold text-gray-900">{formatCurrency(arCurrent.total)}</p>
+            {arCurrent.total > 0 && (
               <div className="mt-3 flex h-4 rounded overflow-hidden bg-gray-100">
                 {AGE_BUCKETS.map((b) =>
-                  receivable.sums[b.id] > 0 ? (
-                    <div key={b.id} className={b.color} style={{ width: `${(receivable.sums[b.id] / receivable.total) * 100}%` }} title={b.label} />
+                  arCurrent.sums[b.id] > 0 ? (
+                    <div key={b.id} className={b.color} style={{ width: `${(arCurrent.sums[b.id] / arCurrent.total) * 100}%` }} title={b.label} />
                   ) : null,
                 )}
               </div>
@@ -334,7 +403,7 @@ export default function DashboardOps() {
                 <div key={b.id} className="flex items-center gap-2 min-w-0">
                   <span className={`w-2.5 h-2.5 rounded-full flex-shrink-0 ${b.color}`} />
                   <span className="text-xs text-gray-600 flex-1 min-w-0">{b.label}</span>
-                  <span className={`text-sm font-semibold ${b.text}`}>{formatCurrency(receivable.sums[b.id])}</span>
+                  <span className={`text-sm font-semibold ${b.text}`}>{formatCurrency(arCurrent.sums[b.id])}</span>
                 </div>
               ))}
             </div>
