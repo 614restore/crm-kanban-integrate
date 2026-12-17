@@ -525,7 +525,7 @@ export default function FinancialDashboard() {
                 : 'border-gray-200 bg-white hover:border-gray-300'
             }`}
           >
-            <div className="flex items-center gap-3">
+            <div className="flex flex-wrap items-center gap-2 sm:gap-3">
               <div className={`w-3 h-3 rounded-full ${item.color}`} />
               <span className="font-medium text-gray-700">{item.label}</span>
             </div>
