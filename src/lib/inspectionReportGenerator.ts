@@ -352,12 +352,16 @@ export const generateAndPrintInspectionReport = async (
   // Print via hidden iframe (same pattern as "Download Professional")
   onProgress?.('Opening print dialog…');
   const iframe = document.createElement('iframe');
-  iframe.style.cssText = 'position:fixed;left:-9999px;top:-9999px;width:1px;height:1px;border:0;';
+  // Safari prints a 1px / off-screen iframe as a blank page, so keep it letter-sized and on-screen,
+  // just invisible and click-through.
+  iframe.style.cssText = 'position:fixed;left:0;top:0;width:816px;height:1056px;border:0;opacity:0;pointer-events:none;z-index:-1;';
   document.body.appendChild(iframe);
 
   await new Promise<void>(resolve => {
     iframe.addEventListener('load', () => {
       setTimeout(() => {
+        // Safari prints the parent page instead of the iframe unless the iframe has focus.
+        iframe.contentWindow?.focus();
         iframe.contentWindow?.print();
         setTimeout(() => {
           try { document.body.removeChild(iframe); } catch { /* already removed */ }
