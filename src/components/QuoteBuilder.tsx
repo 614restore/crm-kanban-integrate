@@ -80,6 +80,14 @@ const steps = [
 /** Money is stored to the cent — a per-bundle rate of 410/3 must not become 136.66666666666666. */
 const toCents = (n: number) => Math.round(n * 100) / 100;
 
+// Columns on the quote row that hold its pricing. They are left out of a save while the quote's line items are
+// frozen (opened by the customer), so the totals can never drift away from the line items the database kept.
+const FROZEN_PRICING_FIELDS = [
+  'good_total', 'better_total', 'best_total',
+  'manual_good_total', 'manual_better_total', 'manual_best_total',
+  'use_manual_totals', 'price_adj_pct', 'upgrades',
+] as const;
+
 const QuoteBuilder: React.FC<QuoteBuilderProps> = ({
   companyId,
   userId,
@@ -4023,9 +4031,17 @@ const QuoteBuilder: React.FC<QuoteBuilderProps> = ({
       const isNewQuote = !quoteId;
       let itemsForSave = lineItems;
 
+      // Once the customer has opened a quote (status 'viewed') the database freezes its line items, as it does
+      // for a signed one. Sending an updated copy puts the quote back to 'sent' first, so only a send may change
+      // them. Any other save leaves the pricing alone, rather than failing on every edit.
+      const pricingFrozen = !andSend && existingStatus === 'viewed';
+      const rowUpdate: Record<string, unknown> = { ...quoteData };
+      if (pricingFrozen) for (const k of FROZEN_PRICING_FIELDS) delete rowUpdate[k];
+
       if (quoteId) {
-        const { data: updatedRow, error } = await supabase.from('quotes').update(quoteData).eq('id', quoteId).select('id').single();
+        const { data: updatedRow, error } = await supabase.from('quotes').update(rowUpdate).eq('id', quoteId).select('id').single();
         if (error) throw error;
+        if (andSend && existingStatus === 'viewed') setExistingStatus('sent');
         if (!updatedRow) throw new Error('Quote not found — it may have been deleted. Please refresh and try again.');
         savedQuoteId = updatedRow.id;
       } else {
@@ -4127,9 +4143,11 @@ const QuoteBuilder: React.FC<QuoteBuilderProps> = ({
       if (savedQuoteId) {
         // Snapshot items BEFORE delete so we can restore on partial failure
         const itemsSnapshot = itemsForSave;
-        const { error: deleteItemsErr } = await supabase.from('quote_line_items').delete().eq('quote_id', savedQuoteId);
+        const { error: deleteItemsErr } = pricingFrozen
+          ? { error: null }
+          : await supabase.from('quote_line_items').delete().eq('quote_id', savedQuoteId);
         if (deleteItemsErr) throw new Error(`Failed to clear line items: ${deleteItemsErr.message}`);
-        if (itemsForSave.length > 0) {
+        if (itemsForSave.length > 0 && !pricingFrozen) {
           // Build a map from any 'preview-scope-N' placeholder IDs → real quote_option UUIDs.
           // This covers the case where the user selected templates before the first save (so
           // items got preview IDs) and then saved an already-created quote on a subsequent save.
@@ -4190,9 +4208,17 @@ const QuoteBuilder: React.FC<QuoteBuilderProps> = ({
             // plainly, because the generic wording below reads like data loss
             // and the raw Postgres text reads like a permissions bug.
             if (insertItemsErr.code === '42501') {
+              // The quote was opened or signed by the customer after this page loaded. Learn which, so the page
+              // stops retrying on every edit and the message says what actually happened.
+              const { data: fresh } = await supabase.from('quotes').select('status').eq('id', savedQuoteId).maybeSingle();
+              if (fresh?.status) setExistingStatus(fresh.status);
               throw new Error(
-                'This quote has been signed, so its line items are locked and your changes were not saved. ' +
-                'Nothing on the existing quote was altered. To revise the pricing, duplicate this quote and edit the copy.'
+                fresh?.status === 'signed'
+                  ? 'This quote has been signed, so its line items are locked and your changes were not saved. ' +
+                    'Nothing on the existing quote was altered. To revise the pricing, duplicate this quote and edit the copy.'
+                  : 'The customer has opened this quote, so its pricing is locked and your pricing changes were not saved. ' +
+                    'Nothing on the existing quote was altered. Send an updated copy to the customer to change the pricing, ' +
+                    'or duplicate this quote and edit the copy.'
               );
             }
             // INSERT failed after DELETE (twice) — attempt to restore the original items so
@@ -4246,8 +4272,8 @@ const QuoteBuilder: React.FC<QuoteBuilderProps> = ({
           }
         }
 
-        // Update quote_option subtotals AND names
-        if (quoteOptions.length > 0) {
+        // Update quote_option subtotals AND names (not while the pricing is frozen: they follow the line items)
+        if (quoteOptions.length > 0 && !pricingFrozen) {
           if (quoteStructureType === 'multi_scope') {
             // Multi-scope: subtotals use good_price as the baseline tier.
             // Name resolution: the "Option name" input is authoritative; fall back to the
@@ -4350,7 +4376,11 @@ const QuoteBuilder: React.FC<QuoteBuilderProps> = ({
           if (onSent) onSent(savedQuoteId!);
           return savedQuoteId ?? null;
         } else {
-          toast.success('Quote saved!');
+          if (pricingFrozen) {
+            toast.warning('Saved, but pricing changes were not saved because the customer has opened this quote. Send an updated copy to apply them.');
+          } else {
+            toast.success('Quote saved!');
+          }
         }
         onSave(savedQuoteId!);
       } else {
@@ -4505,6 +4535,16 @@ const QuoteBuilder: React.FC<QuoteBuilderProps> = ({
               Create Change Order
             </button>
           )}
+        </div>
+      )}
+
+      {/* Opened by the customer: the pricing is locked until an updated copy is sent */}
+      {existingStatus === 'viewed' && (
+        <div className="flex items-center gap-3 bg-amber-50 border border-amber-200 rounded-xl px-4 py-3 mb-4">
+          <span className="text-amber-700 text-lg">🔒</span>
+          <p className="text-sm font-medium text-amber-800 flex-1">
+            The customer has opened this quote, so its pricing is locked. Other changes still save. To change the pricing, send the customer an updated copy, or duplicate this quote and edit the copy.
+          </p>
         </div>
       )}
 
