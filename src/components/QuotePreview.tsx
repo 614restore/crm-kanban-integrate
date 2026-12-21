@@ -41,26 +41,6 @@ interface QuotePreviewProps {
   autoOpenSignOnSite?: boolean;
 }
 
-// Mirrors DashboardView.tsx's getPrimaryVisibleTier/getPrimaryVisibleTierTotal.
-// A quote with include_better/include_best both false has no tier to speak
-// of (a single Good/"Repair"-only quote) -- sending better_total regardless
-// put the wrong number in the email's Estimated Total summary card.
-const getEmailQuoteTotal = (q: Quote & { use_per_tier_items?: boolean }): number => {
-  const tierTotal = (tier: 'good' | 'better' | 'best'): number => {
-    if (q.use_manual_totals === true) {
-      const manualKey = `manual_${tier}_total`;
-      return q[manualKey] ?? q[`${tier}_total`] ?? 0;
-    }
-    return q[`${tier}_total`] ?? 0;
-  };
-  if (q.use_per_tier_items) {
-    return tierTotal('good') + tierTotal('better') + tierTotal('best');
-  }
-  if (q.include_better !== false) return tierTotal('better');
-  if (q.include_best !== false) return tierTotal('best');
-  return tierTotal('good');
-};
-
 const QuotePreview: React.FC<QuotePreviewProps> = ({ quoteId, company, onBack, isCustomerView = false, shareToken, currentUser, isPreviewLink = false, onConvertToQuote, onEdit, initialCustomer, autoOpenCountersign = false, autoOpenSignOnSite = false }) => {
   const previewIframeRef = useRef<HTMLIFrameElement>(null);
   const viewTrackedRef = useRef(false);
@@ -1029,7 +1009,7 @@ const QuotePreview: React.FC<QuotePreviewProps> = ({ quoteId, company, onBack, i
             ? { certificate_url: certUrl(quote.share_token) }
             : { quote_url: quoteUrl(quote.share_token) }),
           quote_type: quote.project_type,
-          quote_total: getEmailQuoteTotal(quote),
+          // No quote_total — pricing is never shown in the customer email itself.
           project_description: quote.project_description,
           dashboard_url: window.location.origin,
           email_subject: sentSubject,

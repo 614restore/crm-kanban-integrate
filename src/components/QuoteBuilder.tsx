@@ -4332,7 +4332,7 @@ const QuoteBuilder: React.FC<QuoteBuilderProps> = ({
                 ? certUrl(quoteRow?.share_token)
                 : undefined,
               dashboard_url: window.location.origin,
-              quote_total: emailTierContext().totalAmount,
+              // No quote_total — pricing is never shown in the customer email itself.
               project_description: projectDescription,
               email_subject: emailDraftSubject || undefined,
               email_message: emailDraftBody || undefined,

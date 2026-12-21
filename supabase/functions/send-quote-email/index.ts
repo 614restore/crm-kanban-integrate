@@ -228,11 +228,12 @@ serve(async (req) => {
       inboundDomain && senderUserEmail && resolvedQuoteId
         ? `reply+${resolvedQuoteId}@${inboundDomain}`
         : replyToEmail;
-    const bccEmail =
-      body.bcc_email?.trim() ||
-      replyToEmail ||
-      requestedFromEmail ||
-      undefined;
+    // Quotes should only ever go to the customer address that was entered —
+    // no automatic internal copy to the sender/owner. Previously this fell
+    // back to replyToEmail/requestedFromEmail even when no bcc_email was
+    // supplied, so an internal "[Your copy]" copy went out on every send
+    // regardless of what the caller asked for.
+    const bccEmail = body.bcc_email?.trim() || undefined;
     // An inspection report is not a proposal, and calling it one in the subject,
     // the body and the footer left the customer being asked to review and sign
     // a proposal they were never sent.
@@ -264,10 +265,8 @@ serve(async (req) => {
       '',
       body.certificate_url ? `Sign Completion Certificate: ${body.certificate_url}` : '',
       '',
-      body.quote_total != null
-        ? `Total: ${new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD', minimumFractionDigits: 0 }).format(body.quote_total)}`
-        : '',
-      '',
+      // No pricing in the customer-facing email — tier totals vary (good/better/best)
+      // and the customer should only see numbers once they open the actual quote.
       isInspection
         ? 'No account required — just click the link above to review your report.'
         : 'No account required — just click the link above to review and sign.',
@@ -376,10 +375,6 @@ serve(async (req) => {
 </body>
 </html>`;
 
-    const formattedQuoteTotal = body.quote_total != null
-      ? new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD', minimumFractionDigits: 0 }).format(body.quote_total)
-      : null;
-
     // CTA label for the primary quote button — changes based on document type.
     // "Sign Contingency" only belongs here when a contingency agreement is
     // actually part of this report; a plain inspection report (neither
@@ -444,19 +439,15 @@ serve(async (req) => {
                 </tr>` : ''}
                 ${body.project_description ? `
                 <tr>
-                  <td style="padding:13px 18px;border-bottom:1px solid #f3f4f6">
+                  <td style="padding:13px 18px">
                     <span style="font-size:11px;color:#9ca3af;text-transform:uppercase;letter-spacing:0.6px;display:block;margin-bottom:2px">Project</span>
                     <span style="font-size:15px;color:#111827">${body.project_description}</span>
                   </td>
                 </tr>` : ''}
-                ${formattedQuoteTotal ? `
-                <tr>
-                  <td style="padding:13px 18px">
-                    <span style="font-size:11px;color:#9ca3af;text-transform:uppercase;letter-spacing:0.6px;display:block;margin-bottom:2px">Estimated Total</span>
-                    <span style="font-size:18px;font-weight:700;color:#1e3a5f">${formattedQuoteTotal}</span>
-                  </td>
-                </tr>` : ''}
               </table>
+              <!-- No price shown here on purpose — pricing (and the good/better/best
+                   tier breakdown) is only revealed once the customer opens the actual
+                   quote via the button below, never in the email itself. -->
 
               <!-- CTA button — hidden when a certificate_url is present (cert gets its own button below) -->
               ${!body.certificate_url && body.quote_url ? `

@@ -770,10 +770,6 @@ Context:
 - Quote number: ${context.quoteNumber}
 - Company name: ${context.companyName}
 - Project description: ${context.projectDescription}
-- Quote total: $${context.totalAmount.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
-${(context.tierCount ?? 1) > 1
-  ? `- The quote presents ${context.tierCount} options; the total above is the ${context.tierName || 'first'} option, so describe it as a starting price`
-  : '- The quote presents a single option, so describe the total plainly'}
 
 Requirements:
 - Friendly and professional tone
@@ -781,9 +777,10 @@ Requirements:
 - Encourage the customer to review the quote
 - Body should be plain text with paragraph breaks
 - Do not include markdown
-- Never describe the price as a "good", "better" or "best" tier unless a tier
-  name is given above — most quotes have a single option and inventing a tier
-  makes the email describe work the customer was never offered
+- Do NOT mention any price, dollar amount, total, or cost anywhere in the
+  email, and do NOT describe the quote as "good", "better" or "best" tier
+  pricing — pricing is only shown once the customer opens the actual quote,
+  never in the email itself
 - End after the closing paragraph. Do NOT write a sign-off, closing line,
   signature, or contact details — those are appended afterwards from real
   account data. Never output bracketed placeholders such as [Your Name].`;
