@@ -483,7 +483,7 @@ function AssignmentModal({
               </button>
             )}
           </div>
-          <div className="flex items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2">
             <button onClick={onClose}
               className="px-4 py-2 text-sm font-medium text-gray-700 bg-white border border-gray-300 rounded-lg hover:bg-gray-50 transition-colors">
               Cancel
@@ -758,7 +758,7 @@ export default function CrewScheduleView({ contactFilterId }: { contactFilterId?
           <div className="flex flex-wrap items-center gap-2">
             <button
               onClick={() => setShowSubManager(v => !v)}
-              className={`flex items-center gap-2 px-3 py-1.5 text-sm font-medium rounded-lg border transition-colors ${
+              className={`flex items-center gap-2 px-3 py-1.5 whitespace-nowrap text-sm font-medium rounded-lg border transition-colors ${
                 showSubManager
                   ? 'bg-orange-50 border-orange-300 text-orange-700'
                   : 'bg-white border-gray-300 text-gray-700 hover:bg-gray-50'
