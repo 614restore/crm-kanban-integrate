@@ -1004,9 +1004,7 @@ const QuotePreview: React.FC<QuotePreviewProps> = ({ quoteId, company, onBack, i
         : isInspectionReport
           ? `Hi ${quote.customer.first_name || 'there'},\n\nThank you for the opportunity to inspect your property. Please find your Inspection Report attached for your review.\n\n${hasContingency ? `This report also includes an Insurance Contingency Agreement for your signature. By signing, you are authorizing ${company.name} to work directly with your insurance company on your behalf to process your claim. You are not committing to any out-of-pocket cost at this time — our work only begins once your insurance claim has been approved.\n\nHere is how the process works:\n1. We submit your inspection report to your insurance company.\n2. Your insurance company reviews the claim and issues an approval.\n3. Once approved, we schedule the work and get started.\n4. Your out-of-pocket cost is limited to your deductible only.\n\nPlease review the report and sign the contingency agreement using the link below.\n\n` : `Please review the report and let us know if you have any questions.\n\n`}If you have any questions about the inspection findings or the claims process, please do not hesitate to reach out — we are here to help every step of the way.\n\nThank you,\n${company.name}`
           : `Hi ${quote.customer.first_name || 'there'},\n\nYour quote is ready to review. Please click the link to view your proposal.${reportLine}\n\nThank you,\n${company.name}`;
-      // BCC the logged-in user so they get a copy — the edge function sends
-      // a token-free version so clicking the link never flips the quote to "viewed"
-      const bccEmail = authUserEmail || company.quote_sender_email || company.quote_reply_to_email || company.email;
+      // No BCC — the quote goes only to the customer's email address, nobody else.
       const customerName = `${quote.customer.first_name} ${quote.customer.last_name}`.trim();
 
       // Use the sending user's personal info if available; fall back to company settings
@@ -1025,8 +1023,6 @@ const QuotePreview: React.FC<QuotePreviewProps> = ({ quoteId, company, onBack, i
           from_name: senderName,
           from_email: company.quote_sender_email || company.email,
           reply_to_email: senderReplyTo,
-          bcc_email: bccEmail,
-          bcc_customer_name: customerName,
           quote_number: quote.quote_number,
           share_token: quote.share_token,
           ...(isCompletionCert
