@@ -1,6 +1,6 @@
 // Copied from QuoteMGR src/components/LineItemEditor.tsx (read-only reference).
 import React, { useState, useRef } from 'react';
-import { Plus, Trash2, ChevronDown, ChevronUp, ArrowUp, ArrowDown, Package, GripVertical, Sparkles, RotateCcw, Star, Info, Eye, EyeOff } from 'lucide-react';
+import { Plus, Trash2, ChevronDown, ChevronUp, ArrowUp, ArrowDown, Package, GripVertical, Sparkles, RotateCcw, Star, Info, Eye, EyeOff, Pencil, Check, X } from 'lucide-react';
 import { lineItemCategories, defaultLineItems, tierLabels } from '@/data/quoteData';
 import type { LineItem, Company, CompanyPricing } from '@/data/quoteData';
 import { toast } from 'sonner';
@@ -525,6 +525,10 @@ const LineItemEditor: React.FC<LineItemEditorProps> = ({
     }
   };
   const [expandedCategory, setExpandedCategory] = useState<string | null>(null);
+  // Renaming a section. A section is not a record -- it is the category string stamped on each
+  // of its items -- so a rename rewrites that string across every item in the group at once.
+  const [renamingCategory, setRenamingCategory] = useState<string | null>(null);
+  const [renameDraft, setRenameDraft] = useState('');
   const [showTemplates, setShowTemplates] = useState(false);
   const [templateSearch, setTemplateSearch] = useState('');
   const [dragIndex, setDragIndex] = useState<number | null>(null);
@@ -721,6 +725,31 @@ const LineItemEditor: React.FC<LineItemEditorProps> = ({
     } finally {
       setPriceSuggesting(null);
     }
+  };
+
+  /**
+   * Renames a section. The name is not stored anywhere on its own: it is the category string on
+   * each line item, which is how they get grouped, so every item in the section has to move
+   * together or the section splits in two.
+   *
+   * Renaming onto a name already in use is refused rather than silently merging the two sections
+   * -- grouping is by string, so the merge would happen quietly and there is no undo for it.
+   */
+  const renameCategory = (from: string, to: string) => {
+    const next = to.trim();
+    if (!next || next === from) {
+      setRenamingCategory(null);
+      return;
+    }
+    if (Object.keys(groupedItems).some((c) => c !== from && c.toLowerCase() === next.toLowerCase())) {
+      toast.error(`There is already a "${next}" section. Pick another name, or move the items instead.`);
+      return;
+    }
+    onChange(items.map((i) => (i.category === from ? { ...i, category: next } : i)));
+    // This state is keyed by the name, so it would point at a section that no longer exists.
+    setExpandedCategory((prev) => (prev === from ? next : prev));
+    setRenamingCategory(null);
+    toast.success(`Section renamed to "${next}"`);
   };
 
   // Group items by category
@@ -951,13 +980,80 @@ const LineItemEditor: React.FC<LineItemEditorProps> = ({
 
         return (
           <div key={category} className="bg-white rounded-xl border border-gray-200 overflow-hidden">
-            <button
-              onClick={() => setExpandedCategory(expandedCategory === category ? null : category)}
-              className="w-full flex items-center justify-between p-4 bg-gray-50 hover:bg-gray-100 transition-colors"
+            {/* A div, not a button: the rename control is a button and nesting one inside another is
+                invalid. Keyboard and role are set so it still behaves like the toggle it replaces. */}
+            <div
+              role="button"
+              tabIndex={0}
+              onClick={() => {
+                if (renamingCategory === category) return;
+                setExpandedCategory(expandedCategory === category ? null : category);
+              }}
+              onKeyDown={(e) => {
+                if (renamingCategory === category) return;
+                if (e.key === 'Enter' || e.key === ' ') {
+                  e.preventDefault();
+                  setExpandedCategory(expandedCategory === category ? null : category);
+                }
+              }}
+              className="w-full flex items-center justify-between p-4 bg-gray-50 hover:bg-gray-100 transition-colors cursor-pointer"
             >
               <div className="flex items-center gap-3">
                 <Package className="w-5 h-5 text-[#1e3a5f]" />
-                <span className="font-semibold text-gray-900">{category}</span>
+                {renamingCategory === category ? (
+                  // stopPropagation throughout: a click in here must not reach the header and
+                  // collapse the section out from under the input.
+                  <div className="flex items-center gap-1.5" onClick={(e) => e.stopPropagation()}>
+                    <input
+                      autoFocus
+                      value={renameDraft}
+                      onChange={(e) => setRenameDraft(e.target.value)}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter') {
+                          e.preventDefault();
+                          renameCategory(category, renameDraft);
+                        } else if (e.key === 'Escape') {
+                          e.preventDefault();
+                          setRenamingCategory(null);
+                        }
+                      }}
+                      className="px-2 py-1 border border-[#1e3a5f] rounded-lg text-sm font-semibold text-gray-900 w-48"
+                      placeholder="Section name..."
+                    />
+                    <button
+                      onClick={() => renameCategory(category, renameDraft)}
+                      title="Save name"
+                      aria-label="Save section name"
+                      className="p-1 rounded hover:bg-emerald-50 text-emerald-600"
+                    >
+                      <Check className="w-4 h-4" />
+                    </button>
+                    <button
+                      onClick={() => setRenamingCategory(null)}
+                      title="Cancel"
+                      aria-label="Cancel rename"
+                      className="p-1 rounded hover:bg-gray-200 text-gray-500"
+                    >
+                      <X className="w-4 h-4" />
+                    </button>
+                  </div>
+                ) : (
+                  <>
+                    <span className="font-semibold text-gray-900">{category}</span>
+                    <button
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        setRenamingCategory(category);
+                        setRenameDraft(category);
+                      }}
+                      title="Rename section"
+                      aria-label={`Rename the ${category} section`}
+                      className="p-1 rounded text-gray-400 hover:text-[#1e3a5f] hover:bg-gray-200 transition-colors"
+                    >
+                      <Pencil className="w-3.5 h-3.5" />
+                    </button>
+                  </>
+                )}
                 <span className="text-xs bg-[#1e3a5f] text-white px-2 py-0.5 rounded-full">{categoryItems.length} items</span>
               </div>
               <div className="flex items-center gap-4">
@@ -983,7 +1079,7 @@ const LineItemEditor: React.FC<LineItemEditorProps> = ({
                 </div>
                 {expandedCategory === category ? <ChevronUp className="w-5 h-5 text-gray-400" /> : <ChevronDown className="w-5 h-5 text-gray-400" />}
               </div>
-            </button>
+            </div>
 
             {expandedCategory !== category && (
               <div className="p-4">
