@@ -38,6 +38,7 @@ import type { AIQuotePhotoAnalysis, AIQuotePhotoSuggestedLineItem } from '@/lib/
 import { compressForUpload, COMPRESS_PRESETS, STORAGE_CACHE_CONTROL } from '@/lib/imageUtils';
 import { formatFullAddress } from '@/lib/formatAddress';
 import StormReportSection from '@/components/quote/StormReportSection';
+import { InstantRooferPanel } from '@/components/quote/InstantRoofer';
 import { hasStormReport, type QuoteStormReport } from '@/lib/stormReportDoc';
 
 interface QuoteBuilderProps {
@@ -6139,6 +6140,26 @@ const QuoteBuilder: React.FC<QuoteBuilderProps> = ({
                 );
               })()}
             </div>
+            )}
+            {(importScope === 'roof' || importScope === 'both' || importScope === 'roof-gutters') && (
+              <InstantRooferPanel
+                companyId={companyId}
+                quoteId={quoteId}
+                customerId={selectedCustomerId}
+                customerName={`${customer.first_name || ''} ${customer.last_name || ''}`.trim()}
+                companyName={company?.name || ''}
+                address={formatFullAddress({ address: customer.address, city: customer.city, state: customer.state, zip: customer.zip })}
+                onApply={(m) => {
+                  setManualSquares(String(m.squares));
+                  if (m.waste != null) setManualWaste(m.waste);
+                  if (m.eaves != null) setManualEaves(String(m.eaves));
+                  if (m.rakes != null) setManualRakes(String(m.rakes));
+                  if (m.ridge != null) setManualRidge(String(m.ridge));
+                  if (m.hips != null) setManualHips(String(m.hips));
+                  if (m.valleys != null) setManualValleys(String(m.valleys));
+                  toast.success('Filled into Manual Measurement Entry below. Check them, then add to the quote.');
+                }}
+              />
             )}
             {/* ── Manual Measurement Entry (inside unified card, roof scopes) ── */}
             {(importScope === 'roof' || importScope === 'both' || importScope === 'roof-gutters') && (
