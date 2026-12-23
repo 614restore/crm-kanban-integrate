@@ -180,17 +180,24 @@ const buildReportHtml = (
     return `<table class="photo-table"><tbody>${rows.join('')}</tbody></table>`;
   };
 
-  const FIRST_PAGE_PHOTOS = 2;
+  // A full (uncropped) cover photo fills page 1, so photos start on page 2. Without a cover, keep 2 on page 1.
+  const FIRST_PAGE_PHOTOS = coverDataUri ? 0 : 2;
+  const photosOnPage1 = FIRST_PAGE_PHOTOS > 0 && photos.length > 0;
   const PER_PAGE = 8;
   // chunk 0 = first 2 (go on page 1 with header); chunks 1-N = 8 each
   const allChunks: Photo[][] = [];
   if (photos.length > 0) {
-    allChunks.push(photos.slice(0, FIRST_PAGE_PHOTOS));
+    if (photosOnPage1) allChunks.push(photos.slice(0, FIRST_PAGE_PHOTOS));
     for (let i = FIRST_PAGE_PHOTOS; i < photos.length; i += PER_PAGE) {
       allChunks.push(photos.slice(i, i + PER_PAGE));
     }
   }
+  const contChunks = photosOnPage1 ? allChunks.slice(1) : allChunks; // pages after page 1
   let gIdx = 0; // running global photo index across all chunks
+  const sectionHeaderHtml = `<div class="section-header">
+    <span class="section-badge">Documentation</span>
+    <span class="section-title">Inspection Photos</span>
+  </div>`;
 
   return `<!DOCTYPE html>
 <html>
@@ -212,8 +219,9 @@ const buildReportHtml = (
   .banner-date { font-size:10px; color:rgba(255,255,255,0.7); margin-top:3px; }
   .accent-bar { height:4px; background:${accent}; }
 
-  .cover-wrap { overflow:hidden; max-height:280px; background:#f1f5f9; }
-  .cover-img { width:100%; height:auto; max-height:280px; object-fit:cover; display:block; }
+  /* Whole cover photo at its own proportions - never cropped */
+  .cover-wrap { background:#f1f5f9; }
+  .cover-img { width:100%; height:auto; display:block; }
 
   .info-row { display:flex; border-bottom:1px solid #e5e7eb; }
   .info-card { flex:1; padding:14px 20px; border-right:1px solid #e5e7eb; }
@@ -260,7 +268,7 @@ const buildReportHtml = (
 <body>
 
 <!-- ── Page 1: header + first 2 photos ── -->
-<div${allChunks.length > 1 ? ' style="page-break-after:always;break-after:page;"' : ''}>
+<div${contChunks.length > 0 ? ' style="page-break-after:always;break-after:page;"' : ''}>
   <div class="banner">
     <div class="banner-left">
       ${logoDataUri ? `<img src="${escHtml(logoDataUri)}" class="banner-logo" alt="${escHtml(company.name)}">` : ''}
@@ -292,20 +300,18 @@ const buildReportHtml = (
       <div class="info-detail">Compressed · ${fmtDate(quote.created_at)}</div>
     </div>
   </div>
-  <div class="section-header">
-    <span class="section-badge">Documentation</span>
-    <span class="section-title">Inspection Photos</span>
-  </div>
-  ${allChunks.length > 0 ? `<div class="photo-page">${buildTableHtml(allChunks[0], 0)}${(() => { gIdx = allChunks[0].length; return ''; })()}</div>` : ''}
-  ${allChunks.length === 1 ? `<div class="report-footer"><div class="footer-text">${escHtml(company.name)} · Quote #${escHtml(String(quote.quote_number))} · Inspection Report</div><div class="footer-count">${photos.length} photos</div></div>` : ''}
+  ${photosOnPage1 ? sectionHeaderHtml : ''}
+  ${photosOnPage1 ? `<div class="photo-page">${buildTableHtml(allChunks[0], 0)}${(() => { gIdx = allChunks[0].length; return ''; })()}</div>` : ''}
+  ${contChunks.length === 0 ? `<div class="report-footer"><div class="footer-text">${escHtml(company.name)} · Quote #${escHtml(String(quote.quote_number))} · Inspection Report</div><div class="footer-count">${photos.length} photos</div></div>` : ''}
 </div>
 
 <!-- ── Pages 2-N: 6 photos each, footer on the last page ── -->
-${allChunks.slice(1).map((chunk, i) => {
-  const isLast = i === allChunks.length - 2;
+${contChunks.map((chunk, i) => {
+  const isLast = i === contChunks.length - 1;
   const startIdx = gIdx;
   gIdx += chunk.length;
   return `<div style="page-break-before:always;break-before:page;">
+  ${!photosOnPage1 && i === 0 ? sectionHeaderHtml : ''}
   <div class="cont-page">${buildTableHtml(chunk, startIdx)}</div>
   ${isLast ? `<div class="report-footer"><div class="footer-text">${escHtml(company.name)} · Quote #${escHtml(String(quote.quote_number))} · Inspection Report</div><div class="footer-count">${photos.length} photos</div></div>` : ''}
 </div>`;
