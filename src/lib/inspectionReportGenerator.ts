@@ -8,6 +8,8 @@
  * professional quote layout.
  */
 
+import { claimRows } from './claimInfo';
+
 interface Photo {
   id: string;
   photo_url: string;
@@ -45,6 +47,12 @@ interface InspectionReportOptions {
     city?: string | null;
     state?: string | null;
     zip?: string | null;
+    insurance_company?: string | null;
+    policy_number?: string | null;
+    claim_number?: string | null;
+    date_of_loss?: string | null;
+    adjuster_name?: string | null;
+    adjuster_phone?: string | null;
   };
   onProgress?: (msg: string) => void;
 }
@@ -286,7 +294,7 @@ const buildReportHtml = (
   <div class="info-row">
     <div class="info-card">
       <div class="info-label">Property / Customer</div>
-      <div class="info-name">${escHtml(`${customer.first_name} ${customer.last_name}`)}</div>
+      <div class="info-name" style="font-size:18px;">${escHtml(`${customer.first_name} ${customer.last_name}`)}</div>
       ${customerAddr ? `<div class="info-detail">${escHtml(customerAddr)}</div>` : ''}
     </div>
     <div class="info-card">
@@ -300,6 +308,12 @@ const buildReportHtml = (
       <div class="info-detail">Compressed · ${fmtDate(quote.created_at)}</div>
     </div>
   </div>
+  ${claimRows(quote, customer).length ? `<div class="info-row"><div class="info-card">
+    <div class="info-label">Insurance Claim</div>
+    <div style="display:flex;flex-wrap:wrap;gap:4px 24px;">
+      ${claimRows(quote, customer).map(([label, value]) => `<span class="info-detail">${label}: <strong style="color:#111827;">${escHtml(value)}</strong></span>`).join('')}
+    </div>
+  </div></div>` : ''}
   ${photosOnPage1 ? sectionHeaderHtml : ''}
   ${photosOnPage1 ? `<div class="photo-page">${buildTableHtml(allChunks[0], 0)}${(() => { gIdx = allChunks[0].length; return ''; })()}</div>` : ''}
   ${contChunks.length === 0 ? `<div class="report-footer"><div class="footer-text">${escHtml(company.name)} · Quote #${escHtml(String(quote.quote_number))} · Inspection Report</div><div class="footer-count">${photos.length} photos</div></div>` : ''}

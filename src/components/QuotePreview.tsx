@@ -310,6 +310,11 @@ const QuotePreview: React.FC<QuotePreviewProps> = ({ quoteId, company, onBack, i
         // RLS may block the customers join for anonymous viewers — fall back to
         // the customer data already fetched via the SECURITY DEFINER RPC.
         if (!q.customer && initialCustomer) q.customer = initialCustomer;
+        if (isCustomerView && shareToken && q.customer) {
+          // Ignored until the database function exists; the quote still shows without claim info.
+          const { data: claim } = await supabase.rpc('get_quote_claim_for_customer', { share_token: shareToken });
+          if (claim?.[0]) q.customer = { ...q.customer, ...claim[0] };
+        }
         // Honour the saved quote style preference
         if (q.quote_style === 'classic') setViewMode('classic');
         else if (q.quote_style === 'professional') setViewMode('modern');
@@ -724,6 +729,12 @@ const QuotePreview: React.FC<QuotePreviewProps> = ({ quoteId, company, onBack, i
           city: quote.customer?.city,
           state: quote.customer?.state,
           zip: quote.customer?.zip,
+          insurance_company: quote.customer?.insurance_company,
+          policy_number: quote.customer?.policy_number,
+          claim_number: quote.customer?.claim_number,
+          date_of_loss: quote.customer?.date_of_loss,
+          adjuster_name: quote.customer?.adjuster_name,
+          adjuster_phone: quote.customer?.adjuster_phone,
         },
         onProgress: (msg) => setInspectionProgress(msg),
       });
