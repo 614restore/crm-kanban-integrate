@@ -1,4 +1,6 @@
 // Copied from QuoteMGR src/lib/pdfGenerator.ts (read-only reference).
+import { claimRows } from '@/lib/claimInfo';
+import { formatFullAddress } from '@/lib/formatAddress';
 import jsPDF from 'jspdf';
 import autoTable from 'jspdf-autotable';
 import type { Company, CustomQuotePage, LineItem, QuotePhoto } from '@/data/quoteData';
@@ -168,6 +170,12 @@ export interface QuotePDFData {
     city: string;
     state: string;
     zip: string;
+    insurance_company?: string | null;
+    policy_number?: string | null;
+    claim_number?: string | null;
+    date_of_loss?: string | null;
+    adjuster_name?: string | null;
+    adjuster_phone?: string | null;
   };
   creator?: {
     full_name: string;
@@ -743,35 +751,63 @@ export async function generateQuotePDF(
     });
   }
 
-  // ── Left: 4 info boxes (2×2 grid pinned to bottom) ─────────────────────
-  const infoBoxAreaY = PAGE_H - 75;
-  const infoBoxW = (leftW - MARGIN * 2 - 5) / 2;
-  const infoBoxH = 30;
+  // -- Left: customer box (name, address, claim), then 3 small boxes, pinned to bottom
   const infoBoxBg: [number, number, number] = [35, 65, 108];
+  const fullW = leftW - MARGIN * 2;
+  const smallH = 17;
+  const smallY = PAGE_H - 10 - smallH;
 
-  const infoBoxes = [
-    { label: 'PREPARED FOR', value: quote.customer ? `${quote.customer.first_name} ${quote.customer.last_name}` : 'N/A' },
+  const custName = quote.customer
+    ? `${quote.customer.first_name} ${quote.customer.last_name}`.trim()
+    : 'N/A';
+  const addressText = formatFullAddress(quote.customer ?? {});
+  const claimText = claimRows(quote, quote.customer).map(([label, value]) => `${label}: ${value}`).join('   ');
+
+  doc.setFont('helvetica', 'bold');
+  doc.setFontSize(13);
+  const nameLines: string[] = doc.splitTextToSize(custName, fullW - 10).slice(0, 2);
+  doc.setFont('helvetica', 'normal');
+  doc.setFontSize(8.5);
+  const addressLines: string[] = addressText ? doc.splitTextToSize(addressText, fullW - 10).slice(0, 2) : [];
+  doc.setFontSize(7.5);
+  const claimLines: string[] = claimText ? doc.splitTextToSize(claimText, fullW - 10).slice(0, 3) : [];
+  const custH = 10 + nameLines.length * 5.5 + addressLines.length * 4 + claimLines.length * 3.6 + (claimLines.length ? 3 : 0);
+  const custY = smallY - 4 - custH;
+
+  doc.setFillColor(...infoBoxBg);
+  doc.roundedRect(MARGIN, custY, fullW, custH, 3, 3, 'F');
+  doc.setFont('helvetica', 'bold');
+  doc.setFontSize(6);
+  doc.setTextColor(163, 196, 232);
+  doc.text('PREPARED FOR', MARGIN + 5, custY + 6);
+  let lineY = custY + 12;
+  doc.setFontSize(13);
+  doc.setTextColor(...WHITE);
+  nameLines.forEach((line) => { doc.text(line, MARGIN + 5, lineY); lineY += 5.5; });
+  doc.setFont('helvetica', 'normal');
+  doc.setFontSize(8.5);
+  addressLines.forEach((line) => { doc.text(line, MARGIN + 5, lineY); lineY += 4; });
+  if (claimLines.length) lineY += 2;
+  doc.setFontSize(7.5);
+  claimLines.forEach((line) => { doc.text(line, MARGIN + 5, lineY); lineY += 3.6; });
+
+  const smallBoxes = [
     { label: 'PREPARED BY',  value: quote.creator?.full_name || company.name },
     { label: 'PROPOSAL DATE', value: new Date(quote.created_at).toLocaleDateString('en-US', { month: 'numeric', day: 'numeric', year: 'numeric' }) },
     { label: 'QUOTE NUMBER', value: quote.quote_number },
   ];
-
-  infoBoxes.forEach((box, idx) => {
-    const col = idx % 2;
-    const row = Math.floor(idx / 2);
-    const bx = MARGIN + col * (infoBoxW + 5);
-    const by = infoBoxAreaY + row * (infoBoxH + 5);
+  const smallW = (fullW - 8) / 3;
+  smallBoxes.forEach((box, idx) => {
+    const bx = MARGIN + idx * (smallW + 4);
     doc.setFillColor(...infoBoxBg);
-    doc.roundedRect(bx, by, infoBoxW, infoBoxH, 3, 3, 'F');
+    doc.roundedRect(bx, smallY, smallW, smallH, 3, 3, 'F');
     doc.setFont('helvetica', 'bold');
-    doc.setFontSize(6);
+    doc.setFontSize(5.5);
     doc.setTextColor(163, 196, 232);
-    doc.text(box.label, bx + 5, by + 8);
-    doc.setFont('helvetica', 'bold');
-    doc.setFontSize(10);
+    doc.text(box.label, bx + 3, smallY + 6);
+    doc.setFontSize(8);
     doc.setTextColor(...WHITE);
-    const displayVal = box.value.length > 20 ? box.value.substring(0, 19) + '…' : box.value;
-    doc.text(displayVal, bx + 5, by + 20);
+    doc.text(String(doc.splitTextToSize(box.value, smallW - 6)[0] ?? ''), bx + 3, smallY + 12.5);
   });
 
   // ── Right: Proposal Sections card ───────────────────────────────────────
