@@ -1,0 +1,614 @@
+import React, { useEffect, useState } from "react";
+import { X, Loader2, Printer, Plus } from "lucide-react";
+import { toast } from "sonner";
+import { supabase } from "@/lib/supabase";
+import { useAuth } from "@/lib/authContext";
+import { formatCurrency } from "@/lib/crmData";
+import {
+  parseEagleViewWallsReportFromFile,
+  parseRoofrPdfReport,
+  type RoofrParsedReport,
+} from "@/lib/roofrReport";
+import { parseCarrierRows, readPdfRows, type CarrierScope } from "@/lib/scopeBuilder/carrier";
+import {
+  buildScope,
+  type BuiltData,
+  type BuiltLine,
+  type Measurements,
+  type RememberedPrice,
+  type Trade,
+} from "@/lib/scopeBuilder/build";
+import { computeTotals, renderReportHtml, type ReportVisit } from "@/lib/scopeBuilder/report";
+
+interface Props {
+  companyId: string;
+  customerName: string;
+  customerAddress: string;
+  onClose: () => void;
+}
+
+const TRADES: { id: Trade; label: string }[] = [
+  { id: "roof", label: "Roof" },
+  { id: "siding", label: "Siding" },
+  { id: "gutters", label: "Gutters" },
+  { id: "interior", label: "Interior" },
+];
+
+/** Carriers generally allow overhead & profit once a job needs three or more trades. */
+const defaultOp = (trades: Trade[]) => (trades.length >= 3 ? 10 : 0);
+
+const storageKey = (companyId: string) => `scope-prices:${companyId}`;
+const loadPrices = (companyId: string): Record<string, RememberedPrice> => {
+  try {
+    return JSON.parse(localStorage.getItem(storageKey(companyId)) ?? "{}");
+  } catch {
+    return {};
+  }
+};
+
+/** A photo scaled down enough to sit inside the printed document. */
+async function toPrintPhoto(file: File): Promise<string> {
+  const bitmap = await createImageBitmap(file);
+  const scale = Math.min(1, 1200 / Math.max(bitmap.width, bitmap.height));
+  const canvas = document.createElement("canvas");
+  canvas.width = Math.round(bitmap.width * scale);
+  canvas.height = Math.round(bitmap.height * scale);
+  canvas.getContext("2d")?.drawImage(bitmap, 0, 0, canvas.width, canvas.height);
+  bitmap.close();
+  return canvas.toDataURL("image/jpeg", 0.8);
+}
+
+function combine(report: RoofrParsedReport, picked: number[]): Measurements | null {
+  const all = report.structures.length
+    ? report.structures
+    : report.reportSummary
+      ? [report.reportSummary]
+      : [];
+  const used = all.filter((s) => picked.includes(s.structureNumber));
+  if (!used.length) return null;
+  const sum = (f: (s: (typeof used)[number]) => number) =>
+    used.reduce((total, s) => total + (f(s) || 0), 0);
+  const largest = [...used].sort((a, b) => b.totalRoofAreaSqft - a.totalRoofAreaSqft)[0];
+  const provider = report.source === "eagleview" ? "EagleView" : "Roofr";
+  return {
+    source:
+      used.length < all.length
+        ? `${provider} structure ${used.map((s) => `#${s.structureNumber}`).join(", ")}`
+        : provider,
+    areaSqft: sum((s) => s.totalRoofAreaSqft),
+    eavesFt: sum((s) => s.totalEavesFt),
+    rakesFt: sum((s) => s.totalRakesFt),
+    ridgesFt: sum((s) => s.totalRidgesFt),
+    hipsFt: sum((s) => s.totalHipsFt),
+    valleysFt: sum((s) => s.totalValleysFt),
+    stepFt: sum((s) => s.totalStepFlashingFt),
+    facets: sum((s) => s.totalRoofFacets),
+    pitch: largest.predominantPitch,
+  };
+}
+
+const field = "w-full rounded-lg border border-gray-300 px-2 py-1.5 text-sm";
+
+export default function ScopeBuilderDialog({
+  companyId,
+  customerName,
+  customerAddress,
+  onClose,
+}: Props) {
+  const { profile } = useAuth();
+  const [carrier, setCarrier] = useState<CarrierScope | null>(null);
+  const [report, setReport] = useState<RoofrParsedReport | null>(null);
+  const [picked, setPicked] = useState<number[]>([]);
+  const [wallArea, setWallArea] = useState(0);
+  const [trades, setTrades] = useState<Trade[]>(["roof"]);
+  const [insured, setInsured] = useState(customerName);
+  const [address, setAddress] = useState(customerAddress);
+  const [claim, setClaim] = useState("");
+  const [waste, setWaste] = useState(10);
+  const [overhang, setOverhang] = useState(12);
+  const [overhead, setOverhead] = useState(0);
+  const [profit, setProfit] = useState(0);
+  const [visits, setVisits] = useState<ReportVisit[]>([]);
+  const [built, setBuilt] = useState<BuiltData | null>(null);
+  const [priceList, setPriceList] = useState<
+    { item_name: string; unit: string; good_price: number }[]
+  >([]);
+  const [reading, setReading] = useState(false);
+
+  useEffect(() => {
+    void supabase
+      .from("company_pricing")
+      .select("item_name, unit, good_price")
+      .eq("company_id", companyId)
+      .eq("list_enabled", true)
+      .order("item_name")
+      .then(({ data }) => setPriceList(data ?? []));
+  }, [companyId]);
+
+  const read = async (what: string, work: () => Promise<void>) => {
+    setReading(true);
+    try {
+      await work();
+      setBuilt(null);
+    } catch (e) {
+      console.error(e);
+      toast.error(`Could not read the ${what}. ${e instanceof Error ? e.message : ""}`);
+    } finally {
+      setReading(false);
+    }
+  };
+
+  const readCarrier = (file: File) =>
+    read("insurance scope", async () => {
+      const scope = parseCarrierRows(await readPdfRows(file));
+      if (!scope.lines.length)
+        throw new Error(
+          "No line items were found. A scanned or photographed scope cannot be read here."
+        );
+      setCarrier(scope);
+      if (scope.insured && !customerName) setInsured(scope.insured);
+      if (scope.address && !customerAddress) setAddress(scope.address);
+      setClaim(scope.claimNumber);
+    });
+
+  const readMeasurements = (file: File) =>
+    read("measurement report", async () => {
+      const parsed = await parseRoofrPdfReport(file);
+      setReport(parsed);
+      setPicked(
+        (parsed.structures.length ? parsed.structures : [parsed.reportSummary]).flatMap((s) =>
+          s ? [s.structureNumber] : []
+        )
+      );
+      if (parsed.suggestedWastePercent) setWaste(parsed.suggestedWastePercent);
+      if (parsed.address && !address) setAddress(parsed.address);
+    });
+
+  const readWalls = (file: File) =>
+    read("wall report", async () => {
+      const walls = await parseEagleViewWallsReportFromFile(file);
+      setWallArea(walls.totalSidingAreaSqft || walls.totalWallAreaSqft);
+    });
+
+  const toggleTrade = (id: Trade) => {
+    const next = trades.includes(id) ? trades.filter((t) => t !== id) : [...trades, id];
+    setTrades(next);
+    setOverhead(defaultOp(next));
+    setProfit(defaultOp(next));
+    setBuilt(null);
+  };
+
+  const build = () => {
+    const measurements = report ? combine(report, picked) : null;
+    if (!measurements && !carrier) {
+      toast.error("Upload a measurement report or an insurance scope first.");
+      return;
+    }
+    const contacts = [
+      [profile?.first_name, profile?.last_name].filter(Boolean).join(" "),
+      profile?.companies?.phone,
+    ].filter((v): v is string => !!v);
+    setBuilt(
+      buildScope({
+        company: { name: profile?.companies?.name ?? "", contactLines: contacts },
+        insured,
+        address,
+        claimNumber: claim,
+        trades: TRADES.map((t) => t.id).filter((id) => trades.includes(id)),
+        measurements,
+        wallAreaSqft: wallArea,
+        carrier,
+        wastePct: waste,
+        overhangIn: overhang,
+        overheadPct: overhead,
+        profitPct: profit,
+        remembered: loadPrices(companyId),
+      })
+    );
+  };
+
+  const edit = (index: number, change: Partial<BuiltLine>) =>
+    setBuilt(
+      (b) => b && { ...b, lines: b.lines.map((l, i) => (i === index ? { ...l, ...change } : l)) }
+    );
+
+  const addLine = () =>
+    setBuilt(
+      (b) =>
+        b && {
+          ...b,
+          lines: [
+            ...b.lines,
+            {
+              key: "",
+              code: "—",
+              description: "",
+              tag: "",
+              qty: 1,
+              unit: "EA",
+              price: null,
+              tax: 0,
+              carrierRcv: 0,
+              priceFrom: "none",
+            },
+          ],
+        }
+    );
+
+  const editVisit = (index: number, change: Partial<ReportVisit>) =>
+    setVisits((v) => v.map((visit, i) => (i === index ? { ...visit, ...change } : visit)));
+
+  const addPhotos = async (index: number, files: File[]) => {
+    try {
+      const photos = await Promise.all(files.map(toPrintPhoto));
+      setVisits((v) =>
+        v.map((visit, i) =>
+          i === index ? { ...visit, photos: [...visit.photos, ...photos] } : visit
+        )
+      );
+    } catch {
+      toast.error("A photo could not be read. Try a JPEG or PNG copy of it.");
+    }
+  };
+
+  const print = () => {
+    if (!built) return;
+    const data = {
+      ...built,
+      overheadPct: overhead,
+      profitPct: profit,
+      lines: built.lines.filter((l) => l.description.trim()),
+      visits: visits.filter((v) => v.finding.trim() || v.photos.length),
+    };
+
+    // Keep the prices for next time, so a measurements-only scope starts filled in.
+    const prices = loadPrices(companyId);
+    data.lines.forEach((l) => {
+      const key = l.key || l.description.trim().toLowerCase();
+      if (l.price !== null && l.qty) prices[key] = { price: l.price, taxPerUnit: l.tax / l.qty };
+    });
+    localStorage.setItem(storageKey(companyId), JSON.stringify(prices));
+
+    // Safari prints a tiny or off-screen iframe blank, so keep it page-sized and invisible.
+    const frame = document.createElement("iframe");
+    frame.style.cssText =
+      "position:fixed;left:0;top:0;width:816px;height:1056px;border:0;opacity:0;pointer-events:none;z-index:-1;";
+    frame.addEventListener("load", () =>
+      setTimeout(() => {
+        frame.contentWindow?.focus();
+        frame.contentWindow?.print();
+        setTimeout(() => frame.remove(), 60000);
+      }, 400)
+    );
+    frame.srcdoc = renderReportHtml(data);
+    document.body.appendChild(frame);
+  };
+
+  const totals = built
+    ? computeTotals({ ...built, overheadPct: overhead, profitPct: profit })
+    : null;
+  const structures = report?.structures ?? [];
+
+  const upload = (label: string, onFile: (f: File) => void, status: string) => (
+    <label className="block rounded-lg border border-dashed border-gray-300 p-3 text-sm">
+      <span className="font-medium text-gray-800">{label}</span>
+      <input
+        type="file"
+        accept="application/pdf"
+        className="mt-1 block w-full text-xs"
+        onChange={(e) => {
+          const f = e.target.files?.[0];
+          if (f) onFile(f);
+        }}
+      />
+      <span className="text-xs text-gray-500">{status}</span>
+    </label>
+  );
+
+  const number = (label: string, value: number, set: (n: number) => void) => (
+    <label className="text-xs text-gray-600">
+      {label}
+      <input
+        type="number"
+        min={0}
+        value={value}
+        onChange={(e) => set(Number(e.target.value) || 0)}
+        className={field}
+      />
+    </label>
+  );
+
+  return (
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-3">
+      <div className="max-h-[92vh] w-full max-w-4xl overflow-y-auto rounded-2xl bg-white p-5">
+        <div className="flex items-center justify-between">
+          <h3 className="text-lg font-semibold text-gray-900">Build Scope Estimate</h3>
+          <button
+            onClick={onClose}
+            aria-label="Close"
+            className="rounded-lg p-1 text-gray-500 hover:bg-gray-100"
+          >
+            <X size={20} />
+          </button>
+        </div>
+
+        <div className="mt-3 flex flex-wrap gap-4">
+          {TRADES.map((t) => (
+            <label key={t.id} className="inline-flex items-center gap-2 text-sm text-gray-800">
+              <input
+                type="checkbox"
+                checked={trades.includes(t.id)}
+                onChange={() => toggleTrade(t.id)}
+              />
+              {t.label}
+            </label>
+          ))}
+        </div>
+
+        <div className="mt-3 grid grid-cols-1 gap-3 sm:grid-cols-2">
+          {upload(
+            "Measurement report (Roofr or EagleView)",
+            (f) => void readMeasurements(f),
+            report ? `Read: ${report.totalRoofAreaSqft} SF` : "PDF"
+          )}
+          {upload(
+            "Insurance scope (leave empty if there is none)",
+            (f) => void readCarrier(f),
+            carrier
+              ? `Read: ${carrier.lines.length} lines from ${carrier.carrierName}`
+              : "The PDF the carrier sent, not a scan"
+          )}
+          {trades.includes("siding") &&
+            upload(
+              "EagleView wall report (for siding)",
+              (f) => void readWalls(f),
+              wallArea ? `Read: ${wallArea} SF of siding` : "PDF"
+            )}
+        </div>
+
+        {structures.length > 1 && (
+          <div className="mt-3 flex flex-wrap gap-4 text-sm text-gray-800">
+            {structures.map((s) => (
+              <label key={s.structureNumber} className="inline-flex items-center gap-2">
+                <input
+                  type="checkbox"
+                  checked={picked.includes(s.structureNumber)}
+                  onChange={() => {
+                    setPicked((p) =>
+                      p.includes(s.structureNumber)
+                        ? p.filter((n) => n !== s.structureNumber)
+                        : [...p, s.structureNumber]
+                    );
+                    setBuilt(null);
+                  }}
+                />
+                Structure #{s.structureNumber} ({s.totalRoofAreaSqft} SF)
+              </label>
+            ))}
+          </div>
+        )}
+
+        <div className="mt-3 grid grid-cols-1 gap-2 sm:grid-cols-3">
+          <label className="text-xs text-gray-600">
+            Insured
+            <input value={insured} onChange={(e) => setInsured(e.target.value)} className={field} />
+          </label>
+          <label className="text-xs text-gray-600">
+            Property address
+            <input value={address} onChange={(e) => setAddress(e.target.value)} className={field} />
+          </label>
+          <label className="text-xs text-gray-600">
+            Claim number
+            <input value={claim} onChange={(e) => setClaim(e.target.value)} className={field} />
+          </label>
+        </div>
+        <div className="mt-2 grid grid-cols-2 gap-2 sm:grid-cols-4">
+          {number("Shingle waste %", waste, setWaste)}
+          {number("Eave overhang (inches)", overhang, setOverhang)}
+          {number("Overhead %", overhead, setOverhead)}
+          {number("Profit %", profit, setProfit)}
+        </div>
+
+        <div className="mt-4">
+          <p className="text-sm font-medium text-gray-800">
+            Site visits and tests (brittle test, matching check)
+          </p>
+          {visits.map((visit, i) => (
+            <div
+              key={i}
+              className="mt-2 grid grid-cols-1 gap-2 rounded-lg border border-gray-200 p-2 sm:grid-cols-4"
+            >
+              <input
+                type="date"
+                aria-label="Visit date"
+                value={visit.date}
+                onChange={(e) => editVisit(i, { date: e.target.value })}
+                className={field}
+              />
+              <input
+                aria-label="Test or check"
+                placeholder="Brittle test, matching check…"
+                value={visit.title}
+                onChange={(e) => editVisit(i, { title: e.target.value })}
+                className={`${field} sm:col-span-3`}
+              />
+              <textarea
+                aria-label="What you found"
+                placeholder="What you found"
+                value={visit.finding}
+                onChange={(e) => editVisit(i, { finding: e.target.value })}
+                className={`${field} sm:col-span-4`}
+              />
+              <div className="flex flex-wrap items-center gap-2 text-xs text-gray-600 sm:col-span-4">
+                <input
+                  type="file"
+                  accept="image/*"
+                  multiple
+                  aria-label="Photos"
+                  onChange={(e) => {
+                    void addPhotos(i, [...(e.target.files ?? [])]);
+                    e.target.value = "";
+                  }}
+                />
+                <span>{visit.photos.length} photo(s)</span>
+                <button
+                  onClick={() => setVisits((v) => v.filter((_, n) => n !== i))}
+                  className="ml-auto text-red-600"
+                >
+                  Remove
+                </button>
+              </div>
+            </div>
+          ))}
+          <button
+            onClick={() =>
+              setVisits((v) => [...v, { date: "", title: "", finding: "", photos: [] }])
+            }
+            className="mt-2 inline-flex items-center gap-1 text-sm font-medium text-blue-700"
+          >
+            <Plus size={14} /> Add visit
+          </button>
+        </div>
+
+        <button
+          onClick={build}
+          disabled={reading}
+          className="mt-3 flex items-center gap-2 rounded-lg bg-blue-600 px-4 py-2 text-sm font-medium text-white hover:bg-blue-700 disabled:opacity-50"
+        >
+          {reading && <Loader2 size={16} className="animate-spin" />}
+          {built ? "Rebuild" : "Build line items"}
+        </button>
+
+        {built && totals && (
+          <div className="mt-4">
+            {built.warnings.map((w) => (
+              <p key={w} className="mb-2 rounded-lg bg-amber-50 px-3 py-2 text-sm text-amber-800">
+                {w}
+              </p>
+            ))}
+            {[...new Set(priceList.map((p) => p.unit.toUpperCase()))].map((unit) => (
+              <datalist key={unit} id={`prices-${unit}`}>
+                {priceList
+                  .filter((p) => p.unit.toUpperCase() === unit)
+                  .map((p) => (
+                    <option key={p.item_name} value={p.good_price}>
+                      {p.item_name}
+                    </option>
+                  ))}
+              </datalist>
+            ))}
+            <div className="overflow-x-auto">
+              <table className="w-full min-w-[640px] text-sm">
+                <thead>
+                  <tr className="text-left text-xs text-gray-500">
+                    <th className="py-1">Description</th>
+                    <th className="w-20">Qty</th>
+                    <th className="w-16">Unit</th>
+                    <th className="w-24">Unit price</th>
+                    <th className="w-20">Tax</th>
+                    <th className="w-8" />
+                  </tr>
+                </thead>
+                <tbody>
+                  {built.lines.map((l, i) => (
+                    <tr key={i} className="border-t border-gray-100 align-top">
+                      <td className="py-1 pr-2">
+                        <input
+                          value={l.description}
+                          onChange={(e) => edit(i, { description: e.target.value })}
+                          className={field}
+                        />
+                        <span
+                          className={`text-xs ${l.price === null ? "text-amber-700" : "text-gray-400"}`}
+                        >
+                          {l.price === null
+                            ? "Price needed"
+                            : l.priceFrom === "carrier"
+                              ? "Carrier's price"
+                              : l.priceFrom === "saved"
+                                ? "Price you used before"
+                                : "Entered"}
+                        </span>
+                      </td>
+                      <td className="pr-2">
+                        <input
+                          type="number"
+                          value={l.qty}
+                          onChange={(e) => edit(i, { qty: Number(e.target.value) || 0 })}
+                          className={field}
+                        />
+                      </td>
+                      <td className="pr-2">
+                        <input
+                          value={l.unit}
+                          onChange={(e) => edit(i, { unit: e.target.value.toUpperCase() })}
+                          className={field}
+                        />
+                      </td>
+                      <td className="pr-2">
+                        <input
+                          type="number"
+                          step="0.01"
+                          list={`prices-${l.unit}`}
+                          value={l.price ?? ""}
+                          onChange={(e) =>
+                            edit(i, {
+                              price: e.target.value === "" ? null : Number(e.target.value),
+                              priceFrom: "none",
+                            })
+                          }
+                          className={field}
+                        />
+                      </td>
+                      <td className="pr-2">
+                        <input
+                          type="number"
+                          step="0.01"
+                          value={l.tax}
+                          onChange={(e) => edit(i, { tax: Number(e.target.value) || 0 })}
+                          className={field}
+                        />
+                      </td>
+                      <td>
+                        <button
+                          onClick={() =>
+                            setBuilt({ ...built, lines: built.lines.filter((_, n) => n !== i) })
+                          }
+                          aria-label="Remove line"
+                          className="rounded p-1 text-gray-400 hover:bg-red-50 hover:text-red-600"
+                        >
+                          <X size={16} />
+                        </button>
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+            <button
+              onClick={addLine}
+              className="mt-2 inline-flex items-center gap-1 text-sm font-medium text-blue-700"
+            >
+              <Plus size={14} /> Add line
+            </button>
+            <div className="mt-3 flex flex-wrap items-center justify-between gap-3 rounded-lg bg-gray-50 p-3">
+              <p className="text-sm text-gray-700">
+                Total <strong>{formatCurrency(totals.grand)}</strong>
+                {built.carrierName && <> · Carrier {formatCurrency(totals.carrierGrand)}</>}
+                {totals.unpriced > 0 && (
+                  <span className="text-amber-700"> · {totals.unpriced} line(s) not priced</span>
+                )}
+              </p>
+              <button
+                onClick={print}
+                className="inline-flex items-center gap-2 rounded-lg bg-gray-900 px-4 py-2 text-sm font-medium text-white"
+              >
+                <Printer size={16} /> Print / Save PDF
+              </button>
+            </div>
+          </div>
+        )}
+      </div>
+    </div>
+  );
+}

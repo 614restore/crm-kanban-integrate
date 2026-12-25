@@ -2731,6 +2731,8 @@ export default function ContactDetail() {
                 <InsuranceScopePanel
                   contactId={contact.id}
                   companyId={effectiveCompanyId}
+                  customerName={[contact.firstName, contact.lastName].filter(Boolean).join(' ')}
+                  customerAddress={[contact.address, contact.city, [contact.state, contact.zip].filter(Boolean).join(' ')].filter(Boolean).join(', ')}
                   currentProjectValue={contact.projectValue ?? null}
                   onApplied={(amount) =>
                     dispatch({ type: 'UPDATE_CONTACT', payload: { ...contact, projectValue: amount, updatedAt: new Date().toISOString() } })
