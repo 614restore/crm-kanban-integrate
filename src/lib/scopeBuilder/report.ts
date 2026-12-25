@@ -1,0 +1,263 @@
+/**
+ * The printable scope estimate: measurement basis, line items (with the carrier
+ * comparison when there is a carrier scope), code basis and reconciliation.
+ * Pure: takes plain data and returns a whole HTML document.
+ */
+
+export interface ReportLine {
+  code: string;
+  description: string;
+  /** "CODE" (building code), "MFR" (manufacturer instructions) or "". */
+  tag: "CODE" | "MFR" | "";
+  qty: number;
+  unit: string;
+  /** null: no price from the carrier or the price list. Left out of totals. */
+  price: number | null;
+  tax: number;
+  /** What the carrier's scope pays for this line; 0 when it is not on it. */
+  carrierRcv: number;
+  /** Shaded in the table: an addition being requested. */
+  highlight?: boolean;
+}
+
+/** A dated field visit (brittle test, matching check) with its photos. */
+export interface ReportVisit {
+  date: string;
+  title: string;
+  finding: string;
+  /** Data URLs. */
+  photos: string[];
+}
+
+export interface ReportData {
+  visits?: ReportVisit[];
+  company: { name: string; contactLines: string[] };
+  subtitle: string;
+  insured: string;
+  claimNumber: string;
+  address: string;
+  /** Empty when there is no carrier scope: the comparison columns are dropped. */
+  carrierName: string;
+  priceBasis: string;
+  measuredLabel: string;
+  measurements: {
+    item: string;
+    measured: string;
+    carrier: string;
+    note: string;
+    tone?: "changed" | "missing";
+  }[];
+  lines: ReportLine[];
+  /** Overhead & profit printed on the carrier's scope. */
+  carrierOp?: number;
+  overheadPct: number;
+  profitPct: number;
+  codeHeading: string;
+  codeNotes: { title: string; text: string }[];
+  varianceNotes: { title: string; text: string }[];
+  notes: string[];
+}
+
+export const round2 = (n: number) => Math.round((n + Number.EPSILON) * 100) / 100;
+
+export const lineRcv = (l: ReportLine) =>
+  l.price === null ? null : round2(l.qty * l.price + l.tax);
+
+export function computeTotals(d: ReportData) {
+  const priced = d.lines.filter((l) => l.price !== null);
+  const tax = round2(priced.reduce((s, l) => s + l.tax, 0));
+  const subtotal = round2(priced.reduce((s, l) => s + (lineRcv(l) as number), 0));
+  const carrier = round2(d.lines.reduce((s, l) => s + l.carrierRcv, 0));
+  const overhead = round2((subtotal * d.overheadPct) / 100);
+  const profit = round2((subtotal * d.profitPct) / 100);
+  const grand = round2(subtotal + overhead + profit);
+  const diffs = priced.map((l) => round2((lineRcv(l) as number) - l.carrierRcv));
+  return {
+    tax,
+    subtotal,
+    carrier,
+    carrierOp: d.carrierOp ?? 0,
+    carrierGrand: round2(carrier + (d.carrierOp ?? 0)),
+    overhead,
+    profit,
+    grand,
+    additions: round2(diffs.filter((v) => v > 0).reduce((s, v) => s + v, 0)),
+    reductions: round2(diffs.filter((v) => v < 0).reduce((s, v) => s + v, 0)),
+    unpriced: d.lines.length - priced.length,
+  };
+}
+
+const esc = (s: string) =>
+  String(s)
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;");
+
+export const money = (n: number) =>
+  `${n < 0 ? "−" : ""}$${Math.abs(n).toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+
+const signed = (n: number) => (n > 0 ? `+${money(n)}` : money(n));
+
+const bullets = (items: { title: string; text: string }[]) =>
+  `<ul>${items.map((i) => `<li><b>${esc(i.title)}:</b> ${esc(i.text)}</li>`).join("")}</ul>`;
+
+export function renderReportHtml(d: ReportData): string {
+  const t = computeTotals(d);
+  const compare = !!d.carrierName;
+  let section = 0;
+  const heading = (title: string) => `<h2>${++section}. ${esc(title)}</h2>`;
+
+  const measurementTable = `<table>
+<thead><tr><th>Measurement item</th><th class="r">${esc(d.measuredLabel)}</th>${
+    compare
+      ? `<th class="r">${esc(d.carrierName)}</th><th>Variance / impact</th>`
+      : "<th>Used for</th>"
+  }</tr></thead>
+<tbody>${d.measurements
+    .map(
+      (m) =>
+        `<tr class="${m.tone ?? ""}"><td>${esc(m.item)}</td><td class="r">${esc(m.measured)}</td>${
+          compare ? `<td class="r">${esc(m.carrier)}</td>` : ""
+        }<td>${esc(m.note)}</td></tr>`
+    )
+    .join("")}</tbody></table>`;
+
+  const rows = d.lines
+    .map((l, i) => {
+      const rcv = lineRcv(l);
+      return `<tr${l.highlight ? ' class="changed"' : ''}><td>${i + 1}</td><td class="code">${esc(l.code)}</td><td>${
+        l.tag ? `<b class="tag">${l.tag} —</b> ` : ""
+      }${esc(l.description)}</td><td class="r">${l.qty.toFixed(2)}</td><td>${esc(l.unit)}</td>
+<td class="r">${l.price === null ? "TBD" : money(l.price)}</td><td class="r">${l.price === null ? "—" : money(l.tax)}</td>
+<td class="r">${rcv === null ? "TBD" : money(rcv)}</td>${
+        compare
+          ? `<td class="r">${money(l.carrierRcv)}</td><td class="r">${rcv === null ? "TBD" : signed(round2(rcv - l.carrierRcv))}</td>`
+          : ""
+      }</tr>`;
+    })
+    .join("");
+
+  const totalRow = (
+    label: string,
+    tax: string,
+    scope: string,
+    carrier: string,
+    diff: string,
+    cls: string
+  ) =>
+    `<tr class="${cls}"><td colspan="6" class="r">${label}</td><td class="r">${tax}</td><td class="r">${scope}</td>${
+      compare ? `<td class="r">${carrier}</td><td class="r">${diff}</td>` : ""
+    }</tr>`;
+
+  const lineTable = `<table class="lines">
+<thead><tr><th>#</th><th>Item</th><th>Description</th><th class="r">Qty</th><th>Unit</th><th class="r">Unit price</th><th class="r">Tax</th><th class="r">${
+    compare ? "Full scope RCV" : "RCV"
+  }</th>${compare ? `<th class="r">${esc(d.carrierName)} RCV</th><th class="r">Variance</th>` : ""}</tr></thead>
+<tbody>${rows}
+${totalRow(d.overheadPct || d.profitPct || t.carrierOp ? "Subtotal — line items (before O&amp;P)" : "Subtotal — line items", money(t.tax), money(t.subtotal), money(t.carrier), signed(round2(t.subtotal - t.carrier)), "subtotal")}
+${
+  d.overheadPct || d.profitPct
+    ? totalRow(
+        `General contractor overhead (${d.overheadPct}%)`,
+        "—",
+        money(t.overhead),
+        money(t.carrierOp / 2),
+        signed(round2(t.overhead - t.carrierOp / 2)),
+        ""
+      ) +
+      totalRow(
+        `General contractor profit (${d.profitPct}%)`,
+        "—",
+        money(t.profit),
+        money(t.carrierOp / 2),
+        signed(round2(t.profit - t.carrierOp / 2)),
+        ""
+      )
+    : ""
+}
+${totalRow("GRAND TOTAL (RCV)", money(t.tax), money(t.grand), money(t.carrierGrand), signed(round2(t.grand - t.carrierGrand)), "grand")}
+</tbody></table>`;
+
+  const reconciliation = `<table class="recon">
+<thead><tr><th>Reconciliation component</th><th class="r">Amount</th></tr></thead><tbody>
+<tr><td>${esc(d.carrierName)} base RCV</td><td class="r">${money(t.carrierGrand)}</td></tr>
+<tr><td>Line-item additions</td><td class="r">${signed(t.additions)}</td></tr>
+<tr><td>Line-item reductions</td><td class="r">${signed(t.reductions)}</td></tr>
+${
+  d.overheadPct || d.profitPct || t.carrierOp
+    ? `<tr class="subtotal"><td>Full scope subtotal (before O&amp;P)</td><td class="r">${money(t.subtotal)}</td></tr>
+<tr><td>Overhead (${d.overheadPct}%) and profit (${d.profitPct}%)</td><td class="r">${signed(round2(t.overhead + t.profit - t.carrierOp))}</td></tr>`
+    : ""
+}
+<tr class="grand"><td>Full scope grand total</td><td class="r">${money(t.grand)}</td></tr>
+<tr class="subtotal"><td>Total difference vs. ${esc(d.carrierName)}</td><td class="r">${signed(round2(t.grand - t.carrierGrand))}</td></tr>
+</tbody></table>`;
+
+  const visitDate = (iso: string) => {
+    const [y, m, day] = iso.split("-");
+    return day ? `${Number(m)}/${Number(day)}/${y}` : "Date not recorded";
+  };
+  const visits = [...(d.visits ?? [])]
+    .sort((a, b) => a.date.localeCompare(b.date))
+    .map(
+      (v) =>
+        `<div class="visit"><b>${esc(visitDate(v.date))}${v.title ? ` — ${esc(v.title)}` : ""}</b><p>${esc(v.finding)}</p><div class="photos">${v.photos
+          .map((src) => `<img src="${esc(src)}" alt="">`)
+          .join("")}</div></div>`
+    )
+    .join("");
+
+  const footer =
+    `${d.company.name} • ${d.address}${d.claimNumber ? ` • Claim #${d.claimNumber}` : ""}`.replace(
+      /["\\<>]/g,
+      ""
+    );
+
+  return `<!doctype html><html><head><meta charset="utf-8"><title>Scope estimate — ${esc(d.insured)}</title>
+<style>
+@page { size: letter; margin: 0.5in 0.45in 0.6in;
+  @bottom-left { content: "${footer}"; font: 8px Roboto, Helvetica, Arial, sans-serif; color: #7a8699; }
+  @bottom-right { content: "Page " counter(page) " of " counter(pages); font: 8px Roboto, Helvetica, Arial, sans-serif; color: #7a8699; } }
+* { box-sizing: border-box; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+body { margin: 0; font: 10px/1.45 Roboto, Helvetica, Arial, sans-serif; color: #1c2b3f; }
+header { display: flex; justify-content: space-between; border-bottom: 2px solid #10273f; padding-bottom: 8px; }
+h1 { margin: 0; font-size: 20px; color: #10273f; } .sub { color: #5b6b80; }
+.co { text-align: right; } .co b { font-size: 13px; color: #10273f; }
+h2 { font-size: 11.5px; text-transform: uppercase; color: #10273f; border-bottom: 1px solid #c9d4e3; padding-bottom: 3px; margin: 16px 0 8px; break-after: avoid; }
+table { width: 100%; border-collapse: collapse; margin-bottom: 8px; }
+th { background: #10273f; color: #fff; text-align: left; font-size: 9px; padding: 5px; }
+td { border: 1px solid #c9d4e3; padding: 4px 5px; vertical-align: top; }
+tr { break-inside: avoid; } .r { text-align: right; } th.r { text-align: right; }
+.lines td { font-size: 9px; } .code { font-family: monospace; white-space: nowrap; }
+.tag { color: #9a3412; }
+tr.changed td { background: #fdf6c3; } tr.missing td { background: #fde2e2; }
+tr.subtotal td { background: #def7e5; font-weight: 700; } tr.grand td { background: #10273f; color: #fff; font-weight: 700; }
+.info td:nth-child(odd) { background: #f1f4f9; font-weight: 700; width: 15%; }
+.box { border-left: 3px solid #10273f; background: #f7f9fc; padding: 8px 10px; break-inside: avoid; }
+ul { margin: 4px 0 0; padding-left: 16px; }
+.note { font-style: italic; color: #5b6b80; }
+.visit p { margin: 2px 0 6px; white-space: pre-wrap; }
+.photos { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 12px; }
+.photos img { width: calc(50% - 4px); height: 2.6in; object-fit: contain; border: 1px solid #c9d4e3; break-inside: avoid; }
+</style></head><body>
+<header><div><h1>Full Roof Replacement Estimate</h1><div class="sub">${esc(d.subtitle)}</div></div>
+<div class="co"><b>${esc(d.company.name)}</b>${d.company.contactLines.map((c) => `<div>${esc(c)}</div>`).join("")}</div></header>
+${heading(compare ? `Measurement basis & variance vs. ${d.carrierName}` : "Measurement basis")}
+<table class="info"><tbody>
+<tr><td>Insured / customers</td><td>${esc(d.insured)}</td><td>Claim number</td><td>${esc(d.claimNumber || "—")}</td></tr>
+<tr><td>Property address</td><td colspan="3">${esc(d.address)}</td></tr></tbody></table>
+${measurementTable}
+${heading("Line-item estimate")}
+${d.priceBasis ? `<div class="note">${esc(d.priceBasis)}</div>` : ""}
+${lineTable}
+${d.codeNotes.length ? `<div class="box"><b>${esc(d.codeHeading)}</b>${bullets(d.codeNotes)}</div>` : ""}
+${
+  compare
+    ? `${heading("Variance breakdown & reconciliation")}${d.varianceNotes.length ? `<div class="box">${bullets(d.varianceNotes)}</div><br>` : ""}${reconciliation}`
+    : ""
+}
+${visits ? `${heading("Site visits & field testing")}${visits}` : ""}
+${d.notes.map((n) => `<p class="note">${esc(n)}</p>`).join("")}
+</body></html>`;
+}
