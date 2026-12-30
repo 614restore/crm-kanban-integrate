@@ -1,3 +1,4 @@
+import SavedEstimates from '@/components/crm/SavedEstimates';
 import { fillClaimFromScope, type ClaimFields } from '@/lib/scopeCustomer';
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { FileText, Upload, Loader2, X, ChevronRight } from 'lucide-react';
@@ -789,6 +790,7 @@ export default function InsuranceScopePanel({ contactId, companyId, customerName
           </div>
         </div>
       )}
+      <SavedEstimates contactId={contactId} />
     </div>
   );
 }

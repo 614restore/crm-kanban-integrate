@@ -1,3 +1,4 @@
+import { ESTIMATE_SAVED } from "@/lib/scopeBuilder/saved";
 import { fillClaimFromScope, type ClaimFields, type ScopeExtract } from "@/lib/scopeCustomer";
 import React, { useEffect, useState } from "react";
 import { X, Loader2, Printer, Plus, Save } from "lucide-react";
@@ -528,6 +529,18 @@ export default function ScopeBuilderDialog({
         uploaded_by: profile?.id,
       });
       if (!created) throw new Error("The file uploaded but its record was not saved");
+      // The totals are kept beside the PDF, so they show on the customer.
+      const totals = computeTotals(data);
+      const { error: totalsError } = await supabase.from("scope_estimates").insert({
+        company_id: companyId,
+        customer_id: contactId,
+        document_id: created.id,
+        title: data.title ?? "Full Roof Replacement Estimate",
+        total: totals.grand,
+        carrier_total: data.carrierName ? totals.carrierGrand : null,
+        unpriced_lines: totals.unpriced,
+      });
+      window.dispatchEvent(new Event(ESTIMATE_SAVED));
       onDocumentSaved?.({
         id: created.id,
         contactId,
@@ -539,7 +552,8 @@ export default function ScopeBuilderDialog({
         size: created.size || formatFileSize(blob.size),
         category: null,
       });
-      toast.success("Saved to the customer's Documents");
+      if (totalsError) toast.error(`The PDF is in Documents, but its totals were not saved: ${totalsError.message}`);
+      else toast.success("Saved to the customer's Documents and Financial tab");
     } catch (error) {
       toast.error(`Could not save the estimate: ${error instanceof Error ? error.message : String(error)}`);
     } finally {
