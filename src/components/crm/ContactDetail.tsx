@@ -65,6 +65,7 @@ import ScheduleName from './ScheduleName';
 import NextAppointmentCard from './NextAppointmentCard';
 import { formatLossDate } from '@/lib/claimStorm';
 import { toLocalDateString } from '@/lib/dates';
+import { isMissingChunkError, reloadForNewBuild } from '@/lib/lazyScreen';
 import { openLiveRadar } from '@/lib/stormNavigation';
 import WeatherWidget from '@/components/integrations/WeatherWidget';
 import EagleViewPanel from './EagleViewPanel';
@@ -983,6 +984,8 @@ export default function ContactDetail() {
       window.dispatchEvent(new CustomEvent('roofr-order-updated', { detail: { contactId: contact.id } }));
       toast.success('Measurements extracted — see the Roofr panel above.');
     } catch (error) {
+      // After an update, an open tab asks for a file that is gone: reload to get the new one.
+      if (isMissingChunkError(error) && reloadForNewBuild()) return;
       const msg = error instanceof Error ? error.message : String(error);
       toast.error(`Failed to parse PDF: ${msg}`, { duration: 8000 });
     }
@@ -1021,6 +1024,8 @@ export default function ContactDetail() {
       dispatch({ type: 'SET_VIEW', payload: 'quotes' });
       toast.success('Measurements loaded — review the quote and save it');
     } catch (error) {
+      // After an update, an open tab asks for a file that is gone: reload to get the new one.
+      if (isMissingChunkError(error) && reloadForNewBuild()) return;
       const msg = error instanceof Error ? error.message : String(error);
       toast.error(`Failed to parse PDF: ${msg}`, { duration: 8000 });
     }
