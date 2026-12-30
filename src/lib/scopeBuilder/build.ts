@@ -74,6 +74,7 @@ export type BuiltData = Omit<ReportData, "lines"> & { lines: BuiltLine[]; warnin
 
 // Symbility codes are taken from the company's own sample estimate. Items it does not list get none.
 const SYMBILITY: Record<string, string> = {
+  permit: "GEN-PRM-001",
   tearoff: "RFG-REM-LAM",
   shingles: "RFG-SHG-LAM",
   felt: "RFG-UND-15L",
@@ -366,6 +367,18 @@ export function buildScope(input: BuildInput): BuiltData {
     }
   }
 
+  // Every scope carries a permit line. Fees differ by town, so a saved one is only reused for the same town.
+  add({
+    key: `permit:${input.address.split(",").slice(1).join(",").trim().toLowerCase()}`,
+    trade: trades[0] ?? "roof",
+    code: trades.includes("roof") ? "RFG PERMIT" : "—",
+    description: "Building permit (receipted cost)",
+    tag: ohio ? "CODE" : "",
+    qty: 1,
+    unit: "EA",
+    match: /permit/i,
+  });
+
   const lines: BuiltLine[] = [];
   let carrierOp = 0;
   const priced = (key: string, qty: number) => {
@@ -390,7 +403,7 @@ export function buildScope(input: BuildInput): BuiltData {
     lines.push({
       key: w.key,
       code: w.code,
-      symbility: SYMBILITY[w.key],
+      symbility: SYMBILITY[w.key.split(":")[0]],
       description: w.description,
       tag: w.tag,
       qty: w.qty,
@@ -476,7 +489,7 @@ export function buildScope(input: BuildInput): BuiltData {
     if (lines.some((l) => /building permit/i.test(l.description)))
       codeNotes.push({
         title: "Building permit",
-        text: "Required by the local building department; billed at the receipted cost.",
+        text: "Billed at the receipted cost where the local building department requires a permit.",
       });
     if (has("tearoff"))
       codeNotes.push({
