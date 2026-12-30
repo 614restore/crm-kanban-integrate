@@ -51,7 +51,10 @@ export interface BuildInput {
   wallAreaSqft: number;
   walls?: WallDetails | null;
   carrier: CarrierScope | null;
+  /** Shingle waste. */
   wastePct: number;
+  /** Siding and trim waste; 10% when not given. */
+  sidingWastePct?: number;
   /** Eave overhang, used for the ice barrier's 24" inside the wall line. */
   overhangIn: number;
   overheadPct: number;
@@ -131,6 +134,8 @@ interface Wanted {
 export function buildScope(input: BuildInput): BuiltData {
   const { carrier, measurements: m, trades } = input;
   const ohio = /\bOH\b|\bOhio\b/.test(input.address);
+  const sidingWaste = input.sidingWastePct ?? 10;
+  const withWaste = (qty: number) => (qty * (100 + sidingWaste)) / 100;
   const warnings = [...(carrier?.warnings ?? [])];
   const inScope = (l: CarrierLine) => {
     const t = tradeOf(l.description);
@@ -288,9 +293,9 @@ export function buildScope(input: BuildInput): BuiltData {
         key: "siding-waste",
         trade: "siding",
         code: "SDG",
-        description: "Siding, install: 10% waste",
+        description: `Siding, install: ${sidingWaste}% waste`,
         tag: "",
-        qty: Math.round(input.wallAreaSqft * 1.1) - input.wallAreaSqft,
+        qty: Math.round(withWaste(input.wallAreaSqft)) - input.wallAreaSqft,
         unit: "SF",
       });
     } else {
@@ -309,9 +314,9 @@ export function buildScope(input: BuildInput): BuiltData {
         key: "siding",
         trade: "siding",
         code: "SDG",
-        description: "Siding, install (10% waste)",
+        description: `Siding, install (${sidingWaste}% waste)`,
         tag: "",
-        qty: Math.round(input.wallAreaSqft * 1.1),
+        qty: Math.round(withWaste(input.wallAreaSqft)),
         unit: "SF",
         match: /siding/i,
         not: /remove|tear off|wrap|detach/i,
@@ -341,7 +346,7 @@ export function buildScope(input: BuildInput): BuiltData {
       extra("siding-starter", "Siding starter strip (wall base)", Math.ceil(w.baseFt), "LF", /starter strip|siding.*starter/i);
       extra("corner-out", "Outside corner post", w.outsideCornerFt, "LF", /outside corner/i);
       extra("corner-in", "Inside corner post", w.insideCornerFt, "LF", /inside corner/i);
-      extra("frieze", "Wall top trim and J-channel (10% waste)", Math.ceil(w.topFt * 1.1), "LF", /j-?channel|frieze/i);
+      extra("frieze", `Wall top trim and J-channel (${sidingWaste}% waste)`, Math.ceil(withWaste(w.topFt)), "LF", /j-?channel|frieze/i);
       extra("kickout", "Kick-out flashing at roof-to-wall ends (allowance)", 4, "EA", /kick.?out|diverter/i, ohio ? "CODE" : "");
       extra("caulk", "Exterior caulk / sealant, paintable and color-matched", w.caulkTubes, "EA", /caulk|sealant/i);
       if (w.maxHeightFt > 12)
@@ -408,13 +413,14 @@ export function buildScope(input: BuildInput): BuiltData {
   for (const l of open) {
     carrierOp += l.op;
     const dropped = fullSiding && /siding labor minimum/i.test(l.description);
+    const permit = /building permit/i.test(l.description);
     const [, code, symbility] = CARRIER_CODES.find(([re]) => re.test(l.description)) ?? [];
     lines.push({
       key: l.description.toLowerCase(),
       code: code ?? "—",
       symbility,
       description: `${l.description} (per carrier${dropped ? ", not charged on a full replacement" : ""})`,
-      tag: "",
+      tag: permit && ohio ? "CODE" : "",
       qty: dropped ? 0 : l.qty,
       unit: l.unit,
       price: l.price || null,
@@ -466,6 +472,11 @@ export function buildScope(input: BuildInput): BuiltData {
       codeNotes.push({
         title: "Drip edge and starter course (905.1)",
         text: "Roof coverings are installed in accordance with the manufacturer's installation instructions.",
+      });
+    if (lines.some((l) => /building permit/i.test(l.description)))
+      codeNotes.push({
+        title: "Building permit",
+        text: "Required by the local building department; billed at the receipted cost.",
       });
     if (has("tearoff"))
       codeNotes.push({
@@ -522,10 +533,10 @@ export function buildScope(input: BuildInput): BuiltData {
         if (value) row(item, value, `${value.toFixed(unit === "LF" ? 2 : 0)} ${unit}`, null, "", use);
       };
       extra("Wall base", w.baseFt, "LF", "Starter strip");
-      extra("Wall top", w.topFt, "LF", "Trim and J-channel (+10% waste)");
+      extra("Wall top", w.topFt, "LF", `Trim and J-channel (+${sidingWaste}% waste)`);
       extra("Outside corners", w.outsideCornerFt, "LF", "Outside corner post");
       extra("Inside corners", w.insideCornerFt, "LF", "Inside corner post");
-      extra("Siding with 10% waste", Math.round(input.wallAreaSqft * 1.1), "SF", "Siding install");
+      extra(`Siding with ${sidingWaste}% waste`, Math.round(withWaste(input.wallAreaSqft)), "SF", "Siding install");
       extra("Barrier with 7% overlap", Math.round(input.wallAreaSqft * 1.07), "SF", "House wrap");
     }
   }
