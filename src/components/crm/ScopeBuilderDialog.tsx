@@ -227,7 +227,9 @@ export default function ScopeBuilderDialog({
         const onScope = (data ?? []).map((s) => Number((s.extracted as ScopeExtract | null)?.deductible)).find((n) => n > 0);
         const amount = Number(customer?.deductible) || onScope || 0;
         setDeductible((current) => current || amount);
-        const latest = (data ?? []).find((s) => s.status === "read" || s.status === "applied");
+        const latest = (data ?? []).find(
+          (s) => s.status === "read" || s.status === "applied" || !!(s.extracted as { carrier_scope?: unknown } | null)?.carrier_scope
+        );
         if (!latest) return;
         // Lines read before are kept with the scope, so a scan is only read by the AI once.
         const kept = (latest.extracted as { carrier_scope?: CarrierScope } | null)?.carrier_scope;
@@ -276,6 +278,74 @@ export default function ScopeBuilderDialog({
     }
   };
 
+  /** A scope picked here is kept on the customer like one uploaded in the insurance panel. */
+  const keepScope = async (file: File, scope: CarrierScope) => {
+    try {
+      const have = await supabase
+        .from("insurance_scopes")
+        .select("id")
+        .eq("customer_id", contactId)
+        .eq("file_name", file.name)
+        .eq("file_size", file.size)
+        .limit(1);
+      if (have.error) throw have.error;
+      if (have.data.length) return;
+      const path = `${contactId}/insurance-scope/${Date.now()}-${file.name.replace(/[^A-Za-z0-9._-]+/g, "_")}`;
+      const stored = await supabase.storage.from("documents").upload(path, file, { contentType: "application/pdf" });
+      if (stored.error) throw stored.error;
+      const { error } = await supabase.from("insurance_scopes").insert({
+        company_id: companyId,
+        customer_id: contactId,
+        file_path: path,
+        file_name: file.name,
+        file_type: "application/pdf",
+        file_size: file.size,
+        uploaded_by: profile?.id ?? null,
+        extracted: { carrier_scope: scope },
+      });
+      if (error) throw error;
+      window.dispatchEvent(new Event(ESTIMATE_SAVED));
+    } catch (e) {
+      console.error(e);
+      toast.error("The scope was read but not saved to the customer. Upload it in the insurance panel to keep it.");
+    }
+  };
+
+  /** A measurement report picked here is kept in the customer's documents. */
+  const keepReport = async (file: File, category: "roof" | "walls") => {
+    try {
+      const name = file.name.replace(/\.pdf$/i, "");
+      const have = await supabase.from("documents").select("id").eq("contact_id", contactId).eq("name", name).limit(1);
+      if (have.error) throw have.error;
+      if (have.data.length) return;
+      const upload = await secureUpload("documents", contactId, file, `measurement-${Date.now()}.pdf`, "application/pdf");
+      const created = await db.createDocument({
+        company_id: companyId,
+        contact_id: contactId,
+        name,
+        type: "measurement",
+        category,
+        url: buildStoredDocumentUrl(upload.publicUrl, "documents", upload.path),
+        size: formatFileSize(file.size),
+      });
+      if (created)
+        onDocumentSaved?.({
+          id: created.id,
+          contactId,
+          name,
+          type: "measurement",
+          category,
+          url: created.url,
+          uploadedAt: created.created_at,
+          uploadedBy: "Team member",
+          size: formatFileSize(file.size),
+        });
+    } catch (e) {
+      console.error(e);
+      toast.error("The report was read but not saved to the customer. Upload it on the Documents tab to keep it.");
+    }
+  };
+
   const readCarrier = (file: File, onFile = false) => {
     if (!onFile) carrierPicked.current = true;
     return read("insurance scope", async () => {
@@ -299,6 +369,7 @@ export default function ScopeBuilderDialog({
       if (scope.insured && !customerName) setInsured(scope.insured);
       if (scope.address && !customerAddress) setAddress(scope.address);
       setClaim((c) => scope.claimNumber || c);
+      if (!onFile) await keepScope(file, scope);
       if (scope.claimNumber)
         await fillClaim({
           claim_number: scope.claimNumber,
@@ -339,6 +410,7 @@ export default function ScopeBuilderDialog({
           setTrades((t) => (!report ? ["siding"] : t.includes("siding") ? t : [...t, "siding"]));
           applyWalls(walls);
           toast.success("That is a wall report, so it was read for siding.");
+          await keepReport(file, "walls");
           return;
         }
         if (!parsed) throw failure;
@@ -351,11 +423,13 @@ export default function ScopeBuilderDialog({
       );
       if (parsed.suggestedWastePercent) setWaste(parsed.suggestedWastePercent);
       if (parsed.address && !address) setAddress(parsed.address);
+      await keepReport(file, "roof");
     });
 
   const readWalls = (file: File) =>
     read("wall report", async () => {
       applyWalls(await parseEagleViewWallsReportFromFile(file));
+      return true;
     });
 
   useEffect(() => {
@@ -794,7 +868,7 @@ export default function ScopeBuilderDialog({
           {(trades.includes("siding") || asked?.includes("siding")) &&
             upload(
               "Wall report, EagleView or AerialReports (for siding)",
-              (f) => void readWalls(f),
+              (f) => void readWalls(f).then((ok) => (ok ? keepReport(f, "walls") : undefined)),
               wallArea ? `Read: ${wallArea} SF of siding` : "PDF"
             )}
         </div>

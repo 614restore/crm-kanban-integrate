@@ -26,6 +26,15 @@ import {
 } from 'lucide-react';
 
 type ViewMode = 'list' | 'grid';
+type SortKey = 'newest' | 'oldest' | 'name' | 'nameDesc' | 'customer' | 'type';
+const SORTS: { id: SortKey; label: string }[] = [
+  { id: 'newest', label: 'Newest first' },
+  { id: 'oldest', label: 'Oldest first' },
+  { id: 'name', label: 'Name A–Z' },
+  { id: 'nameDesc', label: 'Name Z–A' },
+  { id: 'customer', label: 'Customer A–Z' },
+  { id: 'type', label: 'Type' },
+];
 type DocCategory = 'all' | 'contract' | 'estimate' | 'invoice' | 'photo' | 'insurance' | 'other';
 
 interface DocumentItem {
@@ -51,6 +60,7 @@ export default function DocumentCenter() {
   const { state, dispatch } = useCRM();
   const [viewMode, setViewMode] = useState<ViewMode>('list');
   const [searchQuery, setSearchQuery] = useState('');
+  const [sortBy, setSortBy] = useState<SortKey>('newest');
   const [categoryFilter, setCategoryFilter] = useState<DocCategory>('all');
   const [contactFilter, setContactFilter] = useState<string>('all');
   const [uploadedDocuments, setUploadedDocuments] = useState<DocumentItem[]>([]);
@@ -256,7 +266,8 @@ export default function DocumentCenter() {
           const ok = await db.deleteDocument(docId);
           if (!ok) { toast.error('Failed to delete document'); return; }
           const stored = url ? extractStorageInfo(url) : null;
-          if (stored) await deleteFile(stored.bucket, stored.path);
+          // A scope's file stays: the customer's insurance panel still reads it.
+          if (stored && !(await db.isScopeFile(stored.path))) await deleteFile(stored.bucket, stored.path);
           setUploadedDocuments((prev) => prev.filter((doc) => doc.id !== docId));
           const owner = state.contacts.find((c) => c.documents?.some((d) => d.id === docId));
           if (owner) {
@@ -286,7 +297,12 @@ export default function DocumentCenter() {
     }))
   );
 
-  const allDocuments: DocumentItem[] = [...uploadedDocuments, ...contactDocuments];
+  // One row per file, without the customers' profile pictures; names are filled in as customers load.
+  const names = new Map(state.contacts.map((c) => [c.id, getContactFullName(c)]));
+  const seen = new Set<string>();
+  const allDocuments: DocumentItem[] = [...uploadedDocuments, ...contactDocuments]
+    .filter((doc) => doc.name !== '__contact_avatar__' && !seen.has(doc.id) && !!seen.add(doc.id))
+    .map((doc) => ({ ...doc, contactName: doc.contactName || names.get(doc.contactId ?? '') }));
 
   // Filter documents
   const filteredDocuments = allDocuments.filter((doc) => {
@@ -299,10 +315,25 @@ export default function DocumentCenter() {
     return matchesSearch && matchesCategory && matchesContact;
   });
 
-  // Sort by upload date (newest first)
-  const sortedDocuments = [...filteredDocuments].sort(
-    (a, b) => new Date(b.uploadedAt).getTime() - new Date(a.uploadedAt).getTime()
-  );
+  const newest = (a: DocumentItem, b: DocumentItem) => new Date(b.uploadedAt).getTime() - new Date(a.uploadedAt).getTime();
+  const byText = (a = '', b = '') => a.localeCompare(b, undefined, { numeric: true, sensitivity: 'base' });
+  const sortedDocuments = [...filteredDocuments].sort((a, b) => {
+    switch (sortBy) {
+      case 'oldest':
+        return newest(b, a);
+      case 'name':
+        return byText(a.name, b.name);
+      case 'nameDesc':
+        return byText(b.name, a.name);
+      case 'customer':
+        // Files with no customer go last.
+        return Number(!a.contactName) - Number(!b.contactName) || byText(a.contactName, b.contactName) || newest(a, b);
+      case 'type':
+        return byText(a.category, b.category) || newest(a, b);
+      default:
+        return newest(a, b);
+    }
+  });
 
   const getFileIcon = (type: string) => {
     switch (type) {
@@ -427,6 +458,20 @@ export default function DocumentCenter() {
 
       {/* Sidebar */}
       <div className="w-full sm:w-64 bg-white border-b sm:border-b-0 sm:border-r border-gray-200 p-4 flex-shrink-0 sm:overflow-y-auto">
+        <div className="mb-4">
+          <label className="block text-xs font-medium text-gray-500 mb-1 uppercase tracking-wide">Sort by</label>
+          <select
+            aria-label="Sort by"
+            value={sortBy}
+            onChange={(e) => setSortBy(e.target.value as SortKey)}
+            className="w-full px-3 py-2 border border-gray-200 rounded-lg text-sm bg-white outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500"
+          >
+            {SORTS.map((o) => (
+              <option key={o.id} value={o.id}>{o.label}</option>
+            ))}
+          </select>
+        </div>
+
         {/* Customer Filter */}
         <div className="mb-4">
           <label className="block text-xs font-medium text-gray-500 mb-1 uppercase tracking-wide">Customer</label>
