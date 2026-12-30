@@ -1,3 +1,4 @@
+import { ESTIMATE_SAVED } from '@/lib/scopeBuilder/saved';
 import React, { useState, useEffect } from 'react';
 import { useCRM } from '@/lib/crmStore';
 import { useAuth } from '@/lib/authContext';
@@ -151,6 +152,10 @@ export default function SupplementTrackingView({ contactId, contactName }: Suppl
   };
 
   useEffect(() => { loadData(); }, [companyId, contactId]);
+  useEffect(() => {
+    window.addEventListener(ESTIMATE_SAVED, loadData);
+    return () => window.removeEventListener(ESTIMATE_SAVED, loadData);
+  }, [companyId, contactId]);
 
   const openCreate = () => {
     setEditingSupplement(null);

@@ -1,3 +1,4 @@
+import { ESTIMATE_SAVED } from '@/lib/scopeBuilder/saved';
 import React, { useState, useEffect } from 'react';
 import { useCRM } from '@/lib/crmStore';
 import { useAuth } from '@/lib/authContext';
@@ -154,6 +155,10 @@ export default function InsuranceTrackingView({ contactId, contactName }: Insura
   };
 
   useEffect(() => { loadClaims(); }, [companyId, contactId]);
+  useEffect(() => {
+    window.addEventListener(ESTIMATE_SAVED, loadClaims);
+    return () => window.removeEventListener(ESTIMATE_SAVED, loadClaims);
+  }, [companyId, contactId]);
 
   // A storm picked from the storm history. With no claim yet it starts one with that date of loss;
   // otherwise the user chooses which claim it belongs to.

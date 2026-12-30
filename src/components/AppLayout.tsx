@@ -1,4 +1,5 @@
 import React, { useReducer, useEffect, useCallback, useRef, Suspense, useState } from 'react';
+import { ESTIMATE_SAVED } from '@/lib/scopeBuilder/saved';
 import { lazyScreen } from '@/lib/lazyScreen';
 import { CRMContext, crmReducer, CRMState, ViewType } from '@/lib/crmStore';
 import { AuthProvider, useAuth } from '@/lib/authContext';
@@ -1346,6 +1347,19 @@ function CRMApp() {
   }, [profile?.company_id, loadData, requestSoftReload]);
 
   // The top bar's refresh button reloads everything in the background.
+  // Saving a scope or estimate makes the customer's project in the database; show it without a reload.
+  useEffect(() => {
+    const companyId = profile?.company_id;
+    if (!companyId) return;
+    const reload = async () => {
+      const rows = await db.getProjects(companyId);
+      if (rows.length)
+        dispatch({ type: 'SET_PROJECTS', payload: rows.map((p) => dbProjectToAppProject(p, stateRef.current.contacts)) });
+    };
+    window.addEventListener(ESTIMATE_SAVED, reload);
+    return () => window.removeEventListener(ESTIMATE_SAVED, reload);
+  }, [profile?.company_id]);
+
   useEffect(() => {
     const refresh = () => { loadData({ silent: true }); };
     window.addEventListener('crm-force-refresh', refresh);
