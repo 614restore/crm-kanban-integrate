@@ -94,6 +94,27 @@ export interface RoofrParsedReport {
 
 export type RoofrImportMode = 'combined' | 'separate' | 'separate-and-combined';
 
+/** A parsed report's whole-roof figures, in the shape the quick-quote generator takes. */
+export const toQuoteMeasurements = (report: RoofrParsedReport) => {
+  const rows = report.reportSummary ? [report.reportSummary] : report.structures;
+  const sum = (pick: (s: RoofrStructureSummary) => number) => rows.reduce((total, s) => total + (pick(s) || 0), 0);
+  return {
+    totalSqFt: report.totalRoofAreaSqft,
+    totalSquares: Math.round(report.totalRoofAreaSqft) / 100,
+    ridgeLength: sum((s) => s.totalRidgesFt),
+    hipLength: sum((s) => s.totalHipsFt),
+    valleyLength: sum((s) => s.totalValleysFt),
+    eaveLength: sum((s) => s.totalEavesFt),
+    rakeLength: sum((s) => s.totalRakesFt),
+    flashingLength: sum((s) => s.totalStepFlashingFt),
+    stepFlashing: sum((s) => s.totalStepFlashingFt),
+    wallFlashing: sum((s) => s.totalWallFlashingFt),
+    facetCount: report.totalRoofFacets,
+    predominantPitch: report.predominantPitch,
+    address: report.address,
+  };
+};
+
 // ── Low-level helpers ─────────────────────────────────────────────────────────
 
 /** "143ft 3in" → 143.25,  "47ft 0in" → 47,  "128ft" → 128 */

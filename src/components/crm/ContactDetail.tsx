@@ -1022,15 +1022,22 @@ export default function ContactDetail() {
       }
       const { parseRoofrPDFFromUrl } = await import('@/lib/roofrParser');
       const { generateEstimateFromMeasurements } = await import('@/lib/roofrEstimateGenerator');
-      const result = await parseRoofrPDFFromUrl(url);
-      const lineItems = generateEstimateFromMeasurements(result.combinedMeasurements);
+      // The Roofr reader below does not know EagleView's layout, so those are read by the other one.
+      const { parseRoofrPdfReport, toQuoteMeasurements } = await import('@/lib/roofrReport');
+      const file = new File([await (await fetch(url)).blob()], doc.name, { type: 'application/pdf' });
+      const report = await parseRoofrPdfReport(file).catch(() => null);
+      const eagleView = report?.source === 'eagleview' && report.totalRoofAreaSqft > 0 ? report : null;
+      const measurements = eagleView
+        ? toQuoteMeasurements(eagleView)
+        : (await parseRoofrPDFFromUrl(url)).combinedMeasurements;
+      const lineItems = generateEstimateFromMeasurements(measurements);
       // Hand the parsed measurements to the Quotes builder, which assigns the
       // quote number and share link itself rather than duplicating that here.
       dispatch({
         type: 'SET_PENDING_QUOTE',
         payload: {
           contactId: contact.id,
-          title: `Roofr Quote — ${doc.name.replace(/\.pdf$/i, '')}`,
+          title: `${eagleView ? 'EagleView' : 'Roofr'} Quote — ${doc.name.replace(/\.pdf$/i, '')}`,
           items: lineItems.map((li) => ({
             description: li.description,
             quantity: li.quantity,
@@ -3608,11 +3615,11 @@ export default function ContactDetail() {
                         className="flex items-center gap-2 px-4 py-2 bg-blue-600 text-white rounded-lg hover:bg-blue-700 transition-colors"
                       >
                         <Zap size={18} />
-                        Quote from Roofr report
+                        Quote from measurement report
                       </button>
                       {showRoofrPicker && (
                         <div className="absolute left-0 top-full mt-1 z-50 bg-white border border-gray-200 rounded-xl shadow-lg min-w-[220px]">
-                          <p className="text-xs font-medium text-gray-500 px-3 pt-3 pb-1">Choose a Roofr report</p>
+                          <p className="text-xs font-medium text-gray-500 px-3 pt-3 pb-1">Choose a measurement report</p>
                           {pdfs.map(doc => (
                             <button
                               key={doc.id}
