@@ -17,6 +17,7 @@ import {
   type Measurements,
   type RememberedPrice,
   type Trade,
+  type WallDetails,
 } from "@/lib/scopeBuilder/build";
 import { computeTotals, renderReportHtml, type ReportVisit } from "@/lib/scopeBuilder/report";
 
@@ -103,6 +104,7 @@ export default function ScopeBuilderDialog({
   const [report, setReport] = useState<RoofrParsedReport | null>(null);
   const [picked, setPicked] = useState<number[]>([]);
   const [wallArea, setWallArea] = useState(0);
+  const [wallDetails, setWallDetails] = useState<WallDetails | null>(null);
   const [trades, setTrades] = useState<Trade[]>(["roof"]);
   const [insured, setInsured] = useState(customerName);
   const [address, setAddress] = useState(customerAddress);
@@ -157,6 +159,16 @@ export default function ScopeBuilderDialog({
 
   const applyWalls = (walls: Awaited<ReturnType<typeof parseEagleViewWallsReportFromFile>>) => {
     setWallArea(walls.totalSidingAreaSqft || walls.totalWallAreaSqft);
+    setWallDetails({
+      source: walls.vendor ?? "EagleView",
+      baseFt: walls.wallPerimeterFt,
+      topFt: walls.eaveLinearFt,
+      outsideCornerFt: walls.outsideCornerFt ?? 0,
+      insideCornerFt: walls.insideCornerFt ?? 0,
+      maxHeightFt: walls.maxWallHeightFt ?? 0,
+      caulkTubes: walls.caulkTubes ?? 0,
+    });
+    setBuilt(null);
     if (walls.address && !address) setAddress(walls.address);
   };
 
@@ -230,6 +242,7 @@ export default function ScopeBuilderDialog({
         trades: TRADES.map((t) => t.id).filter((id) => trades.includes(id)),
         measurements,
         wallAreaSqft: wallArea,
+        walls: wallDetails,
         carrier,
         wastePct: waste,
         overhangIn: overhang,

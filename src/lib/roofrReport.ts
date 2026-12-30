@@ -458,6 +458,9 @@ export interface EagleViewWallsReport {
   /** Measured corner lf, for reports that give length instead of a split count. */
   insideCornerFt?: number;
   outsideCornerFt?: number;
+  /** Tallest wall or peak, and tubes of caulk on the report's material list. */
+  maxWallHeightFt?: number;
+  caulkTubes?: number;
   // ── Wall height (0 = not found, derived from area/perimeter if possible) ──
   wallHeightFt: number;
   /** Who measured it, when not EagleView; used in line descriptions. */
@@ -493,6 +496,13 @@ const parseAerialWalls = (text: string): EagleViewWallsReport => {
     outsideCornerCount: outsideCornerFt ? 0 : extractNum(text, [/Corner\s+Count\s+(\d+)/i]),
     insideCornerFt,
     outsideCornerFt,
+    maxWallHeightFt: Math.max(
+      0,
+      ...[...text.matchAll(/Wall\s+Height\s+([\d.,'’′\s]+)/gi)].flatMap((m) =>
+        (m[1].match(/\d+\.\d+/g) ?? []).map(Number)
+      )
+    ),
+    caulkTubes: [...text.matchAll(/Caulk\s*\([^)]*\)\s*Tube\s+(\d+)/gi)].reduce((sum, m) => sum + Number(m[1]), 0),
     wallHeightFt: 0,
   };
 };
