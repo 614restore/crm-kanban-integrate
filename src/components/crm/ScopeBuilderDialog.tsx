@@ -1,3 +1,4 @@
+import { fillClaimFromScope, type ClaimFields, type ScopeExtract } from "@/lib/scopeCustomer";
 import React, { useEffect, useState } from "react";
 import { X, Loader2, Printer, Plus, Save } from "lucide-react";
 import { toast } from "sonner";
@@ -30,6 +31,8 @@ interface Props {
   /** Whose documents a saved estimate goes into. */
   contactId: string;
   onDocumentSaved?: (doc: Document) => void;
+  /** Claim details were copied from a carrier scope into the customer. */
+  onClaimFilled?: (fields: ClaimFields) => void;
   customerName: string;
   customerAddress: string;
   /** A wall report to read on opening, for a siding scope. */
@@ -127,6 +130,7 @@ export default function ScopeBuilderDialog({
   companyId,
   contactId,
   onDocumentSaved,
+  onClaimFilled,
   customerName,
   customerAddress,
   wallReport,
@@ -167,6 +171,34 @@ export default function ScopeBuilderDialog({
       .then(({ data }) => setPriceList(data ?? []));
   }, [companyId]);
 
+  const fillClaim = async (found: ScopeExtract | null) => {
+    try {
+      const { claimNumber, filled } = await fillClaimFromScope(supabase, contactId, found);
+      setClaim((c) => c || claimNumber);
+      if (Object.keys(filled).length) {
+        onClaimFilled?.(filled);
+        toast.success("Claim details from the carrier scope added to the customer.");
+      }
+    } catch (e) {
+      console.error(e);
+      toast.error("Could not copy the claim number to the customer.");
+    }
+  };
+
+  // On opening: the customer's claim number, filled first from a carrier scope uploaded earlier.
+  useEffect(() => {
+    void (async () => {
+      const { data } = await supabase
+        .from("insurance_scopes")
+        .select("extracted")
+        .eq("customer_id", contactId)
+        .order("created_at", { ascending: false });
+      const found = (data ?? []).map((s) => s.extracted as ScopeExtract | null).find((x) => x?.claim_number);
+      await fillClaim(found ?? null);
+    })();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [contactId]);
+
   const read = async (what: string, work: () => Promise<void>) => {
     setReading(true);
     try {
@@ -198,7 +230,12 @@ export default function ScopeBuilderDialog({
       setCarrier(scope);
       if (scope.insured && !customerName) setInsured(scope.insured);
       if (scope.address && !customerAddress) setAddress(scope.address);
-      setClaim(scope.claimNumber);
+      setClaim((c) => scope.claimNumber || c);
+      if (scope.claimNumber)
+        await fillClaim({
+          claim_number: scope.claimNumber,
+          carrier: scope.carrierName === "Carrier" ? null : scope.carrierName,
+        });
     });
 
   const applyWalls = (walls: Awaited<ReturnType<typeof parseEagleViewWallsReportFromFile>>) => {

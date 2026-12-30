@@ -2878,9 +2878,9 @@ const DocumentTemplates: React.FC = () => {
           'JOB_SITE_CITY': contact.city || '',
           'JOB_SITE_STATE': contact.state || '',
           'JOB_SITE_ZIP': contact.zip || '',
-          'INSURANCE_COMPANY': (contact as any).insurance_company || '',
-          'POLICY_NUMBER': (contact as any).policy_number || '',
-          'CLAIM_NUMBER': (contact as any).claim_number || '',
+          'INSURANCE_COMPANY': contact.insuranceCompany || '',
+          'POLICY_NUMBER': contact.policyNumber || '',
+          'CLAIM_NUMBER': contact.claimNumber || '',
           'CANCELLATION_DEADLINE': (() => {
             let d = new Date(); let count = 0;
             while (count < 3) { d = new Date(d.getTime() + 24*60*60*1000); if (d.getDay() !== 0 && d.getDay() !== 6) count++; }
@@ -2923,9 +2923,9 @@ const DocumentTemplates: React.FC = () => {
       'JOB_SITE_CITY': contact.city || '',
       'JOB_SITE_STATE': contact.state || '',
       'JOB_SITE_ZIP': contact.zip || '',
-      'INSURANCE_COMPANY': (contact as any).insurance_company || '',
-      'POLICY_NUMBER': (contact as any).policy_number || '',
-      'CLAIM_NUMBER': (contact as any).claim_number || '',
+      'INSURANCE_COMPANY': contact.insuranceCompany || '',
+      'POLICY_NUMBER': contact.policyNumber || '',
+      'CLAIM_NUMBER': contact.claimNumber || '',
       'CANCELLATION_DEADLINE': (() => {
         let d = new Date(); let count = 0;
         while (count < 3) { d = new Date(d.getTime() + 24*60*60*1000); if (d.getDay() !== 0 && d.getDay() !== 6) count++; }

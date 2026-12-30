@@ -2789,6 +2789,9 @@ export default function ContactDetail() {
                   customerName={[contact.firstName, contact.lastName].filter(Boolean).join(' ')}
                   customerAddress={[contact.address, contact.city, [contact.state, contact.zip].filter(Boolean).join(' ')].filter(Boolean).join(', ')}
                   currentProjectValue={contact.projectValue ?? null}
+                  onClaimFilled={(fields) =>
+                    dispatch({ type: 'UPDATE_CONTACT', payload: { ...contact, ...fields, updatedAt: new Date().toISOString() } })
+                  }
                   onApplied={(amount) =>
                     dispatch({ type: 'UPDATE_CONTACT', payload: { ...contact, projectValue: amount, updatedAt: new Date().toISOString() } })
                   }
@@ -5460,6 +5463,9 @@ export default function ContactDetail() {
           companyId={effectiveCompanyId}
           contactId={contact.id}
           onDocumentSaved={(doc) => setContactDocuments((prev) => [doc, ...prev])}
+          onClaimFilled={(fields) =>
+            dispatch({ type: 'UPDATE_CONTACT', payload: { ...contact, ...fields, updatedAt: new Date().toISOString() } })
+          }
           customerName={[contact.firstName, contact.lastName].filter(Boolean).join(' ')}
           customerAddress={[contact.address, contact.city, [contact.state, contact.zip].filter(Boolean).join(' ')].filter(Boolean).join(', ')}
           wallReport={wallReportFile}
