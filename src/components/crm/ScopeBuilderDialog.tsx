@@ -18,6 +18,7 @@ import {
 import { parseCarrierRows, readPdfRows, type CarrierScope } from "@/lib/scopeBuilder/carrier";
 import {
   buildScope,
+  lineTax,
   type BuiltData,
   type BuiltLine,
   type Measurements,
@@ -381,7 +382,19 @@ export default function ScopeBuilderDialog({
 
   const edit = (index: number, change: Partial<BuiltLine>) =>
     setBuilt(
-      (b) => b && { ...b, lines: b.lines.map((l, i) => (i === index ? { ...l, ...change } : l)) }
+      (b) =>
+        b && {
+          ...b,
+          lines: b.lines.map((l, i) => {
+            if (i !== index) return l;
+            const next = { ...l, ...change };
+            // A new price or quantity is taxed at the carrier's rate; a line the carrier left untaxed stays so.
+            const untaxed = l.priceFrom === "carrier" && !l.tax;
+            if (b.taxRate && !untaxed && ("qty" in change || "price" in change))
+              next.tax = lineTax(next.key, next.qty, next.price, b.taxRate);
+            return next;
+          }),
+        }
     );
 
   /** Asks for prices and puts them on the matching lines that `open` still allows. */
@@ -413,9 +426,10 @@ export default function ScopeBuilderDialog({
             );
             const open = l.price === null || (mode === "search" && l.priceFrom === "ai");
             if (!hit || !open) return l;
+            const tax = b.taxRate ? lineTax(l.key, l.qty, hit.price, b.taxRate) : l.tax;
             return mode === "search"
-              ? { ...l, price: hit.price, priceFrom: "online" as const, source: hit.url }
-              : { ...l, price: hit.price, priceFrom: "ai" as const };
+              ? { ...l, tax, price: hit.price, priceFrom: "online" as const, source: hit.url }
+              : { ...l, tax, price: hit.price, priceFrom: "ai" as const };
           }),
         }
     );
