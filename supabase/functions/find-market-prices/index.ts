@@ -1,10 +1,12 @@
 import { serve } from 'https://deno.land/std@0.224.0/http/server.ts';
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2';
-import { buildPrompt, parsePrices, type PriceRequest } from './prices.ts';
+import { buildBenchmarkPrompt, buildPrompt, parsePrices, type PriceRequest } from './prices.ts';
 
 /**
- * Looks up installed unit prices for scope lines with a live web search, using the company's own Groq key.
- * Groq only: Google's terms do not allow saving its search results or putting them in a document.
+ * Installed unit prices for scope lines, with the company's own key. Two ways:
+ *   benchmark  Google (Gemini) answers from its own knowledge, no search.
+ *   otherwise  a live web search with Groq. Not Google: its terms do not allow saving search results or
+ *              putting them in a document.
  * Only item names, units and the town are sent on, never the customer's name or street address.
  */
 const CORS = {
@@ -31,8 +33,9 @@ serve(async (req) => {
     const body = await req.json();
     const companyId = String(body?.company_id ?? '');
     const place = String(body?.place ?? '').slice(0, 80);
+    const benchmark = body?.mode === 'benchmark';
     const lines: PriceRequest[] = (Array.isArray(body?.lines) ? body.lines : [])
-      .slice(0, 6)
+      .slice(0, benchmark ? 60 : 6)
       .map((l: Record<string, unknown>) => ({
         description: String(l?.description ?? '').slice(0, 160),
         unit: String(l?.unit ?? '').slice(0, 8),
@@ -49,18 +52,44 @@ serve(async (req) => {
       .maybeSingle();
     if (!member) return json({ ok: false, error: 'You are not on this company.' }, 403);
 
-    // The person's own Groq key first, then the company's; main or second (vision) slot.
-    const cols = 'provider, api_key, enabled, vision_provider, vision_api_key';
+    // The person's own key first, then the company's; main or second (vision) slot.
+    const cols = 'provider, api_key, model, enabled, vision_provider, vision_api_key';
     const [{ data: mine }, { data: company }] = await Promise.all([
       admin.from('user_ai_configs').select(cols).eq('user_id', user.id).maybeSingle(),
       admin.from('ai_configurations').select(cols).eq('company_id', companyId).maybeSingle(),
     ]);
-    const key = [mine, company]
-      .filter((row) => row?.enabled)
-      .map((row) =>
-        row!.provider === 'groq' ? row!.api_key : row!.vision_provider === 'groq' ? row!.vision_api_key : null
-      )
-      .find(Boolean);
+    const wanted = benchmark ? 'google' : 'groq';
+    const row = [mine, company].find(
+      (r) => r?.enabled && ((r.provider === wanted && r.api_key) || (r.vision_provider === wanted && r.vision_api_key))
+    );
+    const key = row?.provider === wanted ? row.api_key : row?.vision_api_key;
+
+    if (benchmark) {
+      if (!key) return fail('AI pricing uses Gemini. Add a Google key under Settings → AI Assistant, then try again.');
+      // The saved model first, then the default in case that name is not available.
+      const saved = row?.provider === 'google' ? row.model : null;
+      let error = 'AI pricing failed. Try again.';
+      for (const model of [...new Set([saved || 'gemini-3.6-flash', 'gemini-3.6-flash'])]) {
+        const res = await fetch(
+          `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent`,
+          {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json', 'x-goog-api-key': key },
+            body: JSON.stringify({
+              contents: [{ parts: [{ text: buildBenchmarkPrompt(place, lines) }] }],
+              generationConfig: { temperature: 0, responseMimeType: 'application/json', maxOutputTokens: 16_000 },
+            }),
+          }
+        );
+        const reply = await res.json().catch(() => null);
+        if (res.ok) {
+          const text = (reply?.candidates?.[0]?.content?.parts ?? []).map((p: { text?: string }) => p.text ?? '').join('');
+          return json({ ok: true, prices: parsePrices(text, '', lines.length, false) });
+        }
+        error = `Google pricing failed (${res.status}). ${String(reply?.error?.message ?? '').slice(0, 300)}`;
+      }
+      return fail(error);
+    }
     if (!key) return fail('Online pricing uses Groq. Add a Groq key under Settings → AI Assistant, then try again.');
 
     const res = await fetch('https://api.groq.com/openai/v1/chat/completions', {

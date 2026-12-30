@@ -98,6 +98,14 @@ const toBase64 = (file: File) =>
     reader.readAsDataURL(file);
   });
 
+/** "City, ST 12345" from the end of an address, so the street is never sent out. */
+const townOf = (address: string) => {
+  const m = address.match(/([^,\d]+),\s*((?:[A-Z]{2}|[A-Z][a-z]+(?: [A-Z][a-z]+)?)(?:\s+\d{5})?)\s*$/);
+  return m ? `${m[1].trim()}, ${m[2]}` : null;
+};
+
+type FoundPrices = { index: number; price: number; url: string }[];
+
 const field = "w-full rounded-lg border border-gray-300 px-2 py-1.5 text-sm";
 
 export default function ScopeBuilderDialog({
@@ -250,8 +258,7 @@ export default function ScopeBuilderDialog({
       [profile?.first_name, profile?.last_name].filter(Boolean).join(" "),
       profile?.companies?.phone,
     ].filter((v): v is string => !!v);
-    setBuilt(
-      buildScope({
+    const next = buildScope({
         company: { name: profile?.companies?.name ?? "", contactLines: contacts },
         insured,
         address,
@@ -266,8 +273,9 @@ export default function ScopeBuilderDialog({
         overheadPct: overhead,
         profitPct: profit,
         remembered: loadPrices(companyId),
-      })
-    );
+      });
+    setBuilt(next);
+    void fillAiPrices(next.lines);
   };
 
   const edit = (index: number, change: Partial<BuiltLine>) =>
@@ -275,62 +283,71 @@ export default function ScopeBuilderDialog({
       (b) => b && { ...b, lines: b.lines.map((l, i) => (i === index ? { ...l, ...change } : l)) }
     );
 
-  /** Fills the lines that have no price from a live web search. */
-  const findPrices = async () => {
-    if (!built) return;
-    const missing = built.lines.filter((l) => l.price === null && l.description.trim());
-    // Only the town is sent, not the street address.
-    const place = address.match(/([^,\d]+),\s*([A-Z]{2}\b(?:\s+\d{5})?)\s*$/);
+  /** Asks for prices and puts them on the matching lines that `open` still allows. */
+  const askPrices = async (
+    mode: "benchmark" | "search",
+    batch: BuiltLine[],
+    place: string
+  ): Promise<number> => {
+    const { data, error } = await supabase.functions.invoke("find-market-prices", {
+      body: {
+        company_id: companyId,
+        place,
+        mode,
+        lines: batch.map((l) => ({ description: l.description, unit: l.unit })),
+      },
+    });
+    if (error) throw error;
+    const result = data as { ok?: boolean; error?: string; prices?: FoundPrices };
+    if (!result?.ok) throw new Error(result?.error ?? "Pricing failed.");
+    const found = result.prices ?? [];
+    setBuilt(
+      (b) =>
+        b && {
+          ...b,
+          lines: b.lines.map((l) => {
+            const hit = found.find(
+              (f) =>
+                batch[f.index]?.description === l.description && batch[f.index]?.unit === l.unit
+            );
+            const open = l.price === null || (mode === "search" && l.priceFrom === "ai");
+            if (!hit || !open) return l;
+            return mode === "search"
+              ? { ...l, price: hit.price, priceFrom: "online" as const, source: hit.url }
+              : { ...l, price: hit.price, priceFrom: "ai" as const };
+          }),
+        }
+    );
+    return found.length;
+  };
+
+  const priceLines = async (mode: "benchmark" | "search", lines: BuiltLine[]) => {
+    const wanted = lines.filter(
+      (l) => l.description.trim() && (l.price === null || (mode === "search" && l.priceFrom === "ai"))
+    );
+    if (!wanted.length) return;
+    const place = townOf(address);
     if (!place) {
       toast.error("Add the city and state to the property address first, like Columbus, OH 43215.");
       return;
     }
     setSearching(true);
+    // A search takes a few lines at a time, to stay inside the plan's per-minute limit.
+    const size = mode === "search" ? 4 : 60;
     let count = 0;
     try {
-      // A few at a time, to stay inside the plan's per-minute limit.
-      for (let start = 0; start < missing.length; start += 4) {
-        const batch = missing.slice(start, start + 4);
-        const { data, error } = await supabase.functions.invoke("find-market-prices", {
-          body: {
-            company_id: companyId,
-            place: `${place[1].trim()}, ${place[2]}`,
-            lines: batch.map((l) => ({ description: l.description, unit: l.unit })),
-          },
-        });
-        if (error) throw error;
-        const result = data as {
-          ok?: boolean;
-          error?: string;
-          prices?: { index: number; price: number; url: string }[];
-        };
-        if (!result?.ok) throw new Error(result?.error ?? "The price search failed.");
-        const found = result.prices ?? [];
-        count += found.length;
-        setBuilt(
-          (b) =>
-            b && {
-              ...b,
-              lines: b.lines.map((l) => {
-                const hit = found.find(
-                  (f) =>
-                    batch[f.index]?.description === l.description && batch[f.index]?.unit === l.unit
-                );
-                return hit && l.price === null
-                  ? { ...l, price: hit.price, priceFrom: "online" as const, source: hit.url }
-                  : l;
-              }),
-            }
-        );
-      }
-      toast.success(`Found ${count} of ${missing.length} prices. Check each source.`);
+      for (let start = 0; start < wanted.length; start += size)
+        count += await askPrices(mode, wanted.slice(start, start + size), place);
+      toast.success(`Priced ${count} of ${wanted.length} lines. Check them before sending.`);
     } catch (e) {
       console.error(e);
-      toast.error(e instanceof Error ? e.message : "The price search failed.");
+      toast.error(e instanceof Error ? e.message : "Pricing failed.");
     } finally {
       setSearching(false);
     }
   };
+
+  const fillAiPrices = (lines: BuiltLine[]) => priceLines("benchmark", lines);
 
   const addLine = () =>
     setBuilt(
@@ -380,17 +397,25 @@ export default function ScopeBuilderDialog({
       dualCodes,
       lines: built.lines
         .filter((l) => l.description.trim())
-        .map((l) => (l.priceFrom === "online" ? { ...l, highlight: true } : l)),
+        .map((l) =>
+          l.priceFrom === "online" || l.priceFrom === "ai" ? { ...l, highlight: true } : l
+        ),
       visits: visits.filter((v) => v.finding.trim() || v.photos.length),
     };
 
     const sources = data.lines.flatMap((l, i) =>
       l.priceFrom === "online" ? [`line ${i + 1}: ${l.source}`] : []
     );
+    const aiLines = data.lines.flatMap((l, i) => (l.priceFrom === "ai" ? [i + 1] : []));
+    if (aiLines.length)
+      data.notes = [
+        ...data.notes,
+        `Line(s) ${aiLines.join(", ")} (shaded) are priced with representative market estimates from AI, not from a published, Xactimate or Symbility price list. Verify before relying on them.`,
+      ];
     if (sources.length)
       data.notes = [
         ...data.notes,
-        `Shaded lines are priced from an online search, not from Xactimate or Symbility, and are estimates to be verified. Sources — ${sources.join("; ")}`,
+        `Shaded lines listed here are priced from an online search, not from Xactimate or Symbility, and are estimates to be verified. Sources — ${sources.join("; ")}`,
       ];
 
     // Keep the prices for next time, so a measurements-only scope starts filled in.
@@ -402,6 +427,7 @@ export default function ScopeBuilderDialog({
           price: l.price,
           taxPerUnit: l.tax / l.qty,
           source: l.priceFrom === "online" ? l.source : undefined,
+          ai: l.priceFrom === "ai" || undefined,
         };
     });
     localStorage.setItem(storageKey(companyId), JSON.stringify(prices));
@@ -613,7 +639,7 @@ export default function ScopeBuilderDialog({
 
         <button
           onClick={build}
-          disabled={reading}
+          disabled={reading || searching}
           className="mt-3 flex items-center gap-2 rounded-lg bg-blue-600 px-4 py-2 text-sm font-medium text-white hover:bg-blue-700 disabled:opacity-50"
         >
           {reading && <Loader2 size={16} className="animate-spin" />}
@@ -670,6 +696,8 @@ export default function ScopeBuilderDialog({
                                 ? "Price you used before"
                                 : l.priceFrom === "online"
                                   ? "Online estimate, check it: "
+                                  : l.priceFrom === "ai"
+                                    ? "AI estimate, check it"
                                   : "Entered"}
                           {l.priceFrom === "online" && l.source && (
                             <a href={l.source} target="_blank" rel="noreferrer" className="underline">
@@ -740,14 +768,14 @@ export default function ScopeBuilderDialog({
             >
               <Plus size={14} /> Add line
             </button>
-            {built.lines.some((l) => l.price === null) && (
+            {built.lines.some((l) => l.price === null || l.priceFrom === "ai") && (
               <button
-                onClick={() => void findPrices()}
+                onClick={() => void priceLines("search", built.lines)}
                 disabled={searching}
                 className="ml-4 mt-2 inline-flex items-center gap-1 text-sm font-medium text-blue-700 disabled:opacity-50"
               >
                 {searching && <Loader2 size={14} className="animate-spin" />}
-                {searching ? "Searching…" : "Find prices online"}
+                {searching ? "Getting prices…" : "Find prices online"}
               </button>
             )}
             <div className="mt-3 flex flex-wrap items-center justify-between gap-3 rounded-lg bg-gray-50 p-3">
@@ -760,6 +788,7 @@ export default function ScopeBuilderDialog({
               </p>
               <button
                 onClick={print}
+                disabled={searching}
                 className="inline-flex items-center gap-2 rounded-lg bg-gray-900 px-4 py-2 text-sm font-medium text-white"
               >
                 <Printer size={16} /> Print / Save PDF

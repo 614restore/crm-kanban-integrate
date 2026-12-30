@@ -37,6 +37,8 @@ export interface RememberedPrice {
   taxPerUnit: number;
   /** Set when the price came from an online search, so it stays labelled. */
   source?: string;
+  /** Set when the price is an AI estimate, so it stays labelled. */
+  ai?: boolean;
 }
 
 export interface BuildInput {
@@ -60,7 +62,7 @@ export interface BuildInput {
 export interface BuiltLine extends ReportLine {
   /** Identifies the item for remembering its price. */
   key: string;
-  priceFrom: "carrier" | "saved" | "online" | "none";
+  priceFrom: "carrier" | "saved" | "online" | "ai" | "none";
   /** The page an online price came from. */
   source?: string;
 }
@@ -357,7 +359,7 @@ export function buildScope(input: BuildInput): BuiltData {
       ? {
           price: s.price,
           tax: round2(s.taxPerUnit * qty),
-          priceFrom: s.source ? ("online" as const) : ("saved" as const),
+          priceFrom: s.source ? ("online" as const) : s.ai ? ("ai" as const) : ("saved" as const),
           source: s.source,
         }
       : { price: null, tax: 0, priceFrom: "none" as const };
