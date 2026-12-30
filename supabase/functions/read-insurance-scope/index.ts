@@ -2,6 +2,7 @@ import { serve } from 'https://deno.land/std@0.168.0/http/server.ts';
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2';
 import { resolveAIConfig } from '../_shared/aiConfig.ts';
 import { buildBreakdown } from './breakdown.ts';
+import { LINES_PROMPT, toCarrierScope } from './lines.ts';
 import { renderBreakdownPdf } from './pdf.ts';
 // @ts-ignore -- remote ESM module, no local type declarations (same build extract-pdf-text uses)
 import { extractText, getDocumentProxy } from 'https://esm.sh/unpdf@0.11.0';
@@ -218,6 +219,7 @@ async function askModel(
   model: string,
   file: FileInput,
   mode: 'native' | 'text',
+  prompt = PROMPT,
 ): Promise<string> {
   const signal = AbortSignal.timeout(110_000);
   // Groq's free plan allows 8,000 tokens a minute for the whole request: our instructions (~1,300), the
@@ -227,9 +229,10 @@ async function askModel(
   const isGroq = provider === 'groq';
   const maxChars = isGroq ? 12_000 : 120_000;
   // Google's current models think before answering, so they get more room than the answer alone needs.
-  const maxOut = isGroq ? 2_200 : provider === 'google' ? 16_000 : 4_000;
+  // A list of every line item (prompt !== PROMPT) runs longer than the totals do.
+  const maxOut = isGroq ? 2_200 : provider === 'google' || prompt !== PROMPT ? 16_000 : 4_000;
   const body = condense(file.text, maxChars);
-  const textBlock = mode === 'text' ? `${PROMPT}\n\nDOCUMENT TEXT:\n${body}` : PROMPT;
+  const textBlock = mode === 'text' ? `${prompt}\n\nDOCUMENT TEXT:\n${body}` : prompt;
 
   if (provider === 'anthropic') {
     const content: unknown[] = [];
@@ -356,6 +359,47 @@ async function keyCandidates(
   return { list, all };
 }
 
+/** The line items of a scope PDF sent by the scope builder, which could not read them itself. Saves nothing. */
+async function readLines(
+  admin: ReturnType<typeof createClient>,
+  authHeader: string | null,
+  companyId: string,
+  base64: string,
+) {
+  const no = (error: string) => json({ ok: false, error });
+  const resolved = await resolveAIConfig(authHeader, companyId);
+  if (!resolved) return json({ ok: false, error: 'Not signed in' }, 401);
+  const { data: member } = await admin
+    .from('team_members')
+    .select('id')
+    .eq('user_id', resolved.userId)
+    .eq('company_id', companyId)
+    .eq('is_active', true)
+    .maybeSingle();
+  if (!member) return json({ ok: false, error: 'You are not on this company' }, 403);
+  if (base64.length > MAX_BYTES * 1.4) return no('That file is too large to read (over 20 MB).');
+
+  // Only Google and Anthropic read a scanned PDF.
+  const keys = (await keyCandidates(admin, resolved.userId, companyId)).list.filter(
+    (k) => k.provider === 'google' || k.provider === 'anthropic',
+  );
+  if (!keys.length) return no('Reading a scanned scope needs a Google (Gemini) or Anthropic key under Settings → AI Assistant.');
+
+  const file: FileInput = { mime: 'application/pdf', isPdf: true, base64, text: '' };
+  let lastError = 'No line items were found in this file.';
+  for (const k of keys) {
+    try {
+      const parsed = parseJsonObject(await askModel(k.provider, k.apiKey, k.model, file, 'native', LINES_PROMPT));
+      const scope = parsed ? toCarrierScope(parsed) : null;
+      if (scope?.lines.length) return json({ ok: true, scope });
+    } catch (err) {
+      console.error(`read-insurance-scope lines: ${k.provider} failed:`, err);
+      lastError = `The AI could not read this scope: ${explain(err instanceof Error ? err.message : String(err))}`;
+    }
+  }
+  return no(lastError);
+}
+
 serve(async (req) => {
   if (req.method === 'OPTIONS') return new Response('ok', { headers: CORS });
   if (req.method !== 'POST') return json({ error: 'Method not allowed' }, 405);
@@ -374,7 +418,12 @@ serve(async (req) => {
 
   try {
     const authHeader = req.headers.get('Authorization');
-    const { scope_id } = (await req.json().catch(() => ({}))) as { scope_id?: string };
+    const { scope_id, company_id, lines_pdf } = (await req.json().catch(() => ({}))) as {
+      scope_id?: string;
+      company_id?: string;
+      lines_pdf?: string;
+    };
+    if (company_id && lines_pdf) return await readLines(admin, authHeader, company_id, lines_pdf);
     if (!scope_id) return json({ ok: false, error: 'scope_id is required' }, 400);
 
     const { data: scope } = await admin.from('insurance_scopes').select('*').eq('id', scope_id).maybeSingle();
