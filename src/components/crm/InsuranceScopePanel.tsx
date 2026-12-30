@@ -1,3 +1,4 @@
+import { fillClaimFromScope, type ClaimFields } from '@/lib/scopeCustomer';
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { FileText, Upload, Loader2, X, ChevronRight } from 'lucide-react';
 import { toast } from 'sonner';
@@ -91,6 +92,8 @@ interface Props {
   customerAddress: string;
   contactId: string;
   companyId: string;
+  /** Claim details were copied from a scope into the customer. */
+  onClaimFilled?: (fields: ClaimFields) => void;
   /** The customer's Project Value now, so replacing a different one can be confirmed. */
   currentProjectValue?: number | null;
   /** Called after a figure is applied, so the page can show the new Project Value. */
@@ -360,7 +363,7 @@ function ScopeBreakdown({ x }: { x: Extracted }) {
 
 type CoverageCols = Omit<CoverageRow, 'label' | 'name' | 'areas' | 'highlights'>;
 
-export default function InsuranceScopePanel({ contactId, companyId, customerName, customerAddress, currentProjectValue, onApplied, onDocumentSaved }: Props) {
+export default function InsuranceScopePanel({ contactId, companyId, customerName, customerAddress, currentProjectValue, onApplied, onDocumentSaved, onClaimFilled }: Props) {
   const { profile } = useAuth();
   const [building, setBuilding] = useState(false);
   const fileRef = useRef<HTMLInputElement>(null);
@@ -409,6 +412,16 @@ export default function InsuranceScopePanel({ contactId, companyId, customerName
       }
       const { data: row } = await supabase.from('insurance_scopes').select(COLUMNS).eq('id', scopeId).single();
       if (row) openReview(row as Scope);
+      try {
+        const { filled } = await fillClaimFromScope(supabase, contactId, (row as Scope | null)?.extracted ?? null);
+        if (Object.keys(filled).length) {
+          onClaimFilled?.(filled);
+          toast.success('Claim details from the scope added to the customer.');
+        }
+      } catch (e) {
+        console.error(e);
+        toast.error('Could not copy the claim number to the customer.');
+      }
     } catch (err: any) {
       await load();
       toast.error(err?.message ?? 'Could not read the scope. Try again.');
@@ -553,6 +566,7 @@ export default function InsuranceScopePanel({ contactId, companyId, customerName
           companyId={companyId}
           contactId={contactId}
           onDocumentSaved={onDocumentSaved}
+          onClaimFilled={onClaimFilled}
           customerName={customerName}
           customerAddress={customerAddress}
           onClose={() => setBuilding(false)}

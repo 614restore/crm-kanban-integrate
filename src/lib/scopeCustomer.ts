@@ -1,3 +1,4 @@
+import type { SupabaseClient } from '@supabase/supabase-js';
 // Turns what the insurance scope reader found (read-insurance-scope) into a new
 // customer's fields: the insured's name, the property address, the claim and the
 // project total. Estimates print these many ways ("SMITH, JOHN & JANE",
@@ -211,4 +212,47 @@ export function validateScopeForm(f: ScopeCustomerForm, projectValue: number | n
   if (f.email && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(f.email.trim())) return 'Email is not a valid address.';
   if (projectValue === null || !(projectValue > 0)) return 'Pick the project total, or type the amount.';
   return null;
+}
+
+export interface ClaimFields {
+  claimNumber?: string;
+  insuranceCompany?: string;
+  policyNumber?: string;
+  dateOfLoss?: string;
+}
+
+/**
+ * Copies the claim details found on a carrier scope into the customer's blank fields; anything already
+ * entered is kept. Returns what was added, and the customer's claim number either way.
+ */
+export async function fillClaimFromScope(
+  db: SupabaseClient,
+  contactId: string,
+  x: ScopeExtract | null
+): Promise<{ claimNumber: string; filled: ClaimFields }> {
+  const { data: row, error } = await db
+    .from('customers')
+    .select('claim_number, insurance_company, policy_number, date_of_loss')
+    .eq('id', contactId)
+    .single();
+  if (error) throw error;
+
+  const found = [
+    ['claim_number', 'claimNumber', x?.claim_number],
+    ['insurance_company', 'insuranceCompany', x?.carrier],
+    ['policy_number', 'policyNumber', x?.policy_number],
+    ['date_of_loss', 'dateOfLoss', normalizeDate(x?.loss_date)],
+  ] as const;
+  const columns: Record<string, string> = {};
+  const filled: ClaimFields = {};
+  for (const [column, field, value] of found) {
+    if (row[column] || !value?.trim()) continue;
+    columns[column] = value.trim();
+    filled[field] = value.trim();
+  }
+  if (Object.keys(columns).length) {
+    const { data, error: saveError } = await db.from('customers').update(columns).eq('id', contactId).select('id');
+    if (saveError || !data?.length) throw saveError ?? new Error('The customer was not updated.');
+  }
+  return { claimNumber: row.claim_number || filled.claimNumber || '', filled };
 }
