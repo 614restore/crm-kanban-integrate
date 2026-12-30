@@ -21,6 +21,17 @@ export interface Measurements {
   pitch: string;
 }
 
+/** What a wall report gives beyond the area. 0 = not in the report, so no line for it. */
+export interface WallDetails {
+  source: string;
+  baseFt: number;
+  topFt: number;
+  outsideCornerFt: number;
+  insideCornerFt: number;
+  maxHeightFt: number;
+  caulkTubes: number;
+}
+
 export interface RememberedPrice {
   price: number;
   taxPerUnit: number;
@@ -34,6 +45,7 @@ export interface BuildInput {
   trades: Trade[];
   measurements: Measurements | null;
   wallAreaSqft: number;
+  walls?: WallDetails | null;
   carrier: CarrierScope | null;
   wastePct: number;
   /** Eave overhang, used for the ice barrier's 24" inside the wall line. */
@@ -188,7 +200,7 @@ export function buildScope(input: BuildInput): BuiltData {
       qty: edges,
       unit: "LF",
       match: /starter/i,
-      not: /shingle rfg/i,
+      not: /shingle rfg|siding/i,
     });
     add({
       key: "drip",
@@ -283,7 +295,7 @@ export function buildScope(input: BuildInput): BuiltData {
         code: "SDG",
         description: "Siding, install (10% waste)",
         tag: "",
-        qty: input.wallAreaSqft * 1.1,
+        qty: Math.round(input.wallAreaSqft * 1.1),
         unit: "SF",
         match: /siding/i,
         not: /remove|tear off|wrap|detach/i,
@@ -294,11 +306,36 @@ export function buildScope(input: BuildInput): BuiltData {
         key: "housewrap",
         trade: "siding",
         code: "SDG WRAP",
-        description: "House wrap",
-        tag: "",
-        qty: input.wallAreaSqft,
+        description: "House wrap / weather barrier (7% overlap)",
+        tag: ohio ? "CODE" : "",
+        qty: Math.round(input.wallAreaSqft * 1.07),
         unit: "SF",
       });
+    }
+    const w = input.walls;
+    if (w) {
+      const extra = (
+        key: string,
+        description: string,
+        qty: number,
+        unit: string,
+        match: RegExp,
+        tag: ReportLine["tag"] = ""
+      ) => add({ key, trade: "siding", code: "SDG", description, tag, qty, unit, match });
+      extra("siding-starter", "Siding starter strip (wall base)", Math.ceil(w.baseFt), "LF", /starter strip|siding.*starter/i);
+      extra("corner-out", "Outside corner post", w.outsideCornerFt, "LF", /outside corner/i);
+      extra("corner-in", "Inside corner post", w.insideCornerFt, "LF", /inside corner/i);
+      extra("frieze", "Wall top trim and J-channel (10% waste)", Math.ceil(w.topFt * 1.1), "LF", /j-?channel|frieze/i);
+      extra("kickout", "Kick-out flashing at roof-to-wall ends (allowance)", 4, "EA", /kick.?out|diverter/i, ohio ? "CODE" : "");
+      extra("caulk", "Exterior caulk / sealant, paintable and color-matched", w.caulkTubes, "EA", /caulk|sealant/i);
+      if (w.maxHeightFt > 12)
+        extra("high-wall", `High wall access (up to ${w.maxHeightFt} ft)`, 1, "EA", /high wall|scaffold/i);
+      // A roof tear-off line already includes hauling its debris.
+      if (!trades.includes("roof"))
+        add({ key: "dumpster", trade: "siding", code: "DMO", description: "Dumpster load, siding debris", tag: "", qty: 1, unit: "EA", match: /dumpster/i });
+      warnings.push(
+        "Kick-out flashing (4) is an allowance, not a measurement. Check the roof-to-wall ends on site."
+      );
     }
     const allowed = Math.max(0, ...theirs.map((l) => l.qty));
     if (allowed && allowed < input.wallAreaSqft / 2) {
@@ -374,7 +411,21 @@ export function buildScope(input: BuildInput): BuiltData {
 
   const codeNotes: ReportData["codeNotes"] = [];
   const has = (key: string) => lines.some((l) => l.key === key);
+  if (trades.includes("siding") && input.walls)
+    notes.push(
+      "Window, door and garage trim, detach-and-reset items, sheathing and furring strips are not included; confirm them on site and after tear-off."
+    );
   if (ohio) {
+    if (has("housewrap"))
+      codeNotes.push({
+        title: "Water-resistive barrier (703.2)",
+        text: "One layer of No. 15 asphalt felt or another approved water-resistive barrier is applied over the studs or sheathing of all exterior walls.",
+      });
+    if (has("kickout"))
+      codeNotes.push({
+        title: "Kick-out flashing (903.2.1)",
+        text: "A flashing is installed to divert water away from where the eave of a sloped roof intersects a vertical sidewall.",
+      });
     if (has("ice"))
       codeNotes.push({
         title: "Ice barrier (905.1.2)",
@@ -439,6 +490,18 @@ export function buildScope(input: BuildInput): BuiltData {
       `${sf} SF`,
       "Siding quantities"
     );
+    const w = input.walls;
+    if (w) {
+      const extra = (item: string, value: number, unit: string, use: string) => {
+        if (value) row(item, value, `${value.toFixed(unit === "LF" ? 2 : 0)} ${unit}`, null, "", use);
+      };
+      extra("Wall base", w.baseFt, "LF", "Starter strip");
+      extra("Wall top", w.topFt, "LF", "Trim and J-channel (+10% waste)");
+      extra("Outside corners", w.outsideCornerFt, "LF", "Outside corner post");
+      extra("Inside corners", w.insideCornerFt, "LF", "Inside corner post");
+      extra("Siding with 10% waste", Math.round(input.wallAreaSqft * 1.1), "SF", "Siding install");
+      extra("Barrier with 7% overlap", Math.round(input.wallAreaSqft * 1.07), "SF", "House wrap");
+    }
   }
   if (m) {
     const c = carrier;
@@ -513,13 +576,14 @@ export function buildScope(input: BuildInput): BuiltData {
     priceBasis: carrier?.priceList
       ? `Unit prices marked by the carrier are from its estimate ${carrier.estimateId} (price list ${carrier.priceList}). Items marked TBD are not included in any total.`
       : "Items marked TBD are not included in any total.",
-    measuredLabel: m?.source ?? "Measured",
+    measuredLabel: m?.source ?? input.walls?.source ?? "Measured",
     measurements,
     lines,
     overheadPct: input.overheadPct,
     profitPct: input.profitPct,
-    codeHeading:
-      "Code and installation basis (Residential Code of Ohio, OAC 4101:8-9-01, effective July 1, 2019)",
+    codeHeading: `Code and installation basis (Residential Code of Ohio, OAC ${
+      has("housewrap") ? "4101:8-7-01 and 8-9-01" : "4101:8-9-01"
+    }, effective July 1, 2019)`,
     codeNotes,
     varianceNotes,
     notes,
