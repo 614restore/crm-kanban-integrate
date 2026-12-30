@@ -92,19 +92,27 @@ serve(async (req) => {
     }
     if (!key) return fail('Online pricing uses Groq. Add a Groq key under Settings → AI Assistant, then try again.');
 
-    const res = await fetch('https://api.groq.com/openai/v1/chat/completions', {
-      method: 'POST',
-      headers: { Authorization: `Bearer ${key}`, 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        model: 'openai/gpt-oss-120b',
-        messages: [{ role: 'user', content: buildPrompt(place, lines) }],
-        tools: [{ type: 'browser_search' }],
-        tool_choice: 'required',
-        reasoning_effort: 'low',
-        max_completion_tokens: 4096,
-      }),
-    });
-    const reply = await res.json().catch(() => null);
+    // The model sometimes ends a search by calling a "JSON" tool that does not exist. Asking once more usually works.
+    let res: Response;
+    // deno-lint-ignore no-explicit-any
+    let reply: any;
+    for (let attempt = 0; ; attempt++) {
+      res = await fetch('https://api.groq.com/openai/v1/chat/completions', {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${key}`, 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          model: 'openai/gpt-oss-120b',
+          messages: [{ role: 'user', content: buildPrompt(place, lines) }],
+          tools: [{ type: 'browser_search' }],
+          tool_choice: 'auto',
+          reasoning_effort: 'low',
+          max_completion_tokens: 4096,
+        }),
+      });
+      reply = await res.json().catch(() => null);
+      const madeUpTool = res.status === 400 && /not in request\.tools/i.test(String(reply?.error?.message ?? ''));
+      if (!madeUpTool || attempt) break;
+    }
     if (!res.ok) {
       const detail = String(reply?.error?.message ?? '').slice(0, 300);
       return fail(

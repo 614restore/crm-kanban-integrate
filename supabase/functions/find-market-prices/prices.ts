@@ -18,7 +18,7 @@ Each price is what a contractor charges per unit, labor and material together, b
 Items:
 ${lines.map((l, i) => `${i + 1}. ${l.description} (per ${l.unit})`).join('\n')}
 
-Reply with only this JSON, no other text:
+When you have finished searching, write your answer as your reply (there is no tool for it). Write only this JSON:
 {"prices":[{"n":1,"price":0.00,"url":"https://page-the-price-came-from"}]}
 
 Use only figures from pages you actually opened in this search. Leave out any item you cannot find a published price for. Never estimate from memory.`;
