@@ -1,6 +1,6 @@
 import { ESTIMATE_SAVED } from "@/lib/scopeBuilder/saved";
 import { fillClaimFromScope, type ClaimFields, type ScopeExtract } from "@/lib/scopeCustomer";
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import { X, Loader2, Printer, Plus, Save } from "lucide-react";
 import { toast } from "sonner";
 import { supabase } from "@/lib/supabase";
@@ -160,6 +160,10 @@ export default function ScopeBuilderDialog({
     { item_name: string; unit: string; good_price: number }[]
   >([]);
   const [reading, setReading] = useState(false);
+  // The scope already on the customer is read on opening; building waits for it.
+  const [loadingCarrier, setLoadingCarrier] = useState(true);
+  const [carrierOnFile, setCarrierOnFile] = useState(false);
+  const carrierPicked = useRef(false);
   const [searching, setSearching] = useState(false);
 
   useEffect(() => {
@@ -186,25 +190,58 @@ export default function ScopeBuilderDialog({
     }
   };
 
-  // On opening: the customer's claim number, filled first from a carrier scope uploaded earlier.
+  // On opening: the carrier scope already uploaded for this customer, and the claim details on it.
   useEffect(() => {
     void (async () => {
-      const { data } = await supabase
-        .from("insurance_scopes")
-        .select("extracted")
-        .eq("customer_id", contactId)
-        .order("created_at", { ascending: false });
-      const found = (data ?? []).map((s) => s.extracted as ScopeExtract | null).find((x) => x?.claim_number);
-      await fillClaim(found ?? null);
+      try {
+        const { data, error } = await supabase
+          .from("insurance_scopes")
+          .select("id, extracted, file_path, file_name, file_type, status")
+          .eq("customer_id", contactId)
+          .order("created_at", { ascending: false });
+        if (error) throw error;
+        const found = (data ?? []).map((s) => s.extracted as ScopeExtract | null).find((x) => x?.claim_number);
+        await fillClaim(found ?? null);
+        const latest = (data ?? []).find((s) => s.status === "read" || s.status === "applied");
+        if (!latest) return;
+        // Lines read before are kept with the scope, so a scan is only read by the AI once.
+        const kept = (latest.extracted as { carrier_scope?: CarrierScope } | null)?.carrier_scope;
+        if (kept) {
+          if (carrierPicked.current) return;
+          setCarrier(kept);
+          setCarrierOnFile(true);
+          if (kept.claimNumber) setClaim((c) => c || kept.claimNumber);
+          return;
+        }
+        if (latest.file_type !== "application/pdf") {
+          toast.info("The scope on file is a photo. Upload the carrier's PDF here to include its items.");
+          return;
+        }
+        const file = await supabase.storage.from("documents").download(latest.file_path);
+        if (file.error) throw file.error;
+        const scope = await readCarrier(new File([file.data], latest.file_name, { type: latest.file_type }), true);
+        if (!scope) return;
+        const { error: keepError } = await supabase
+          .from("insurance_scopes")
+          .update({ extracted: { ...(latest.extracted as object | null), carrier_scope: scope } })
+          .eq("id", latest.id);
+        if (keepError) console.error(keepError);
+      } catch (e) {
+        console.error(e);
+        toast.error("Could not load the carrier scope on file. Upload it here to include its items.");
+      } finally {
+        setLoadingCarrier(false);
+      }
     })();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [contactId]);
 
-  const read = async (what: string, work: () => Promise<void>) => {
+  const read = async <T,>(what: string, work: () => Promise<T>): Promise<T | undefined> => {
     setReading(true);
     try {
-      await work();
+      const result = await work();
       setBuilt(null);
+      return result;
     } catch (e) {
       console.error(e);
       toast.error(`Could not read the ${what}. ${e instanceof Error ? e.message : ""}`);
@@ -213,8 +250,9 @@ export default function ScopeBuilderDialog({
     }
   };
 
-  const readCarrier = (file: File) =>
-    read("insurance scope", async () => {
+  const readCarrier = (file: File, onFile = false) => {
+    if (!onFile) carrierPicked.current = true;
+    return read("insurance scope", async () => {
       let scope = parseCarrierRows(await readPdfRows(file));
       if (!scope.lines.length) {
         // A scan, or a layout the built-in reader does not know: the company's AI key reads it.
@@ -228,7 +266,10 @@ export default function ScopeBuilderDialog({
           throw new Error(result?.error ?? "No line items were found.");
         scope = result.scope;
       }
+      // A file the person picked wins over the one loaded on opening.
+      if (onFile && carrierPicked.current) return;
       setCarrier(scope);
+      setCarrierOnFile(onFile);
       if (scope.insured && !customerName) setInsured(scope.insured);
       if (scope.address && !customerAddress) setAddress(scope.address);
       setClaim((c) => scope.claimNumber || c);
@@ -237,7 +278,9 @@ export default function ScopeBuilderDialog({
           claim_number: scope.claimNumber,
           carrier: scope.carrierName === "Carrier" ? null : scope.carrierName,
         });
+      return scope;
     });
+  };
 
   const applyWalls = (walls: Awaited<ReturnType<typeof parseEagleViewWallsReportFromFile>>) => {
     setWallArea(walls.totalSidingAreaSqft || walls.totalWallAreaSqft);
@@ -655,8 +698,10 @@ export default function ScopeBuilderDialog({
             "Insurance scope (leave empty if there is none)",
             (f) => void readCarrier(f),
             carrier
-              ? `Read: ${carrier.lines.length} lines from ${carrier.carrierName}`
-              : "The PDF the carrier sent"
+              ? `Read: ${carrier.lines.length} lines from ${carrier.carrierName}${carrierOnFile ? " (the scope on this customer)" : ""}`
+              : loadingCarrier
+                ? "Loading the scope on this customer…"
+                : "The PDF the carrier sent"
           )}
           {trades.includes("siding") &&
             upload(
@@ -773,10 +818,10 @@ export default function ScopeBuilderDialog({
 
         <button
           onClick={build}
-          disabled={reading || searching}
+          disabled={reading || searching || loadingCarrier}
           className="mt-3 flex items-center gap-2 rounded-lg bg-blue-600 px-4 py-2 text-sm font-medium text-white hover:bg-blue-700 disabled:opacity-50"
         >
-          {reading && <Loader2 size={16} className="animate-spin" />}
+          {(reading || loadingCarrier) && <Loader2 size={16} className="animate-spin" />}
           {built ? "Rebuild" : "Build line items"}
         </button>
 
