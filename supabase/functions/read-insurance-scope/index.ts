@@ -226,7 +226,8 @@ async function askModel(
   // the passages around the totals, see condense(). The answer now carries a breakdown per coverage.
   const isGroq = provider === 'groq';
   const maxChars = isGroq ? 12_000 : 120_000;
-  const maxOut = isGroq ? 2_200 : 4_000;
+  // Google's current models think before answering, so they get more room than the answer alone needs.
+  const maxOut = isGroq ? 2_200 : provider === 'google' ? 16_000 : 4_000;
   const body = condense(file.text, maxChars);
   const textBlock = mode === 'text' ? `${PROMPT}\n\nDOCUMENT TEXT:\n${body}` : PROMPT;
 
@@ -311,7 +312,7 @@ interface KeyCandidate {
 // Groq only get its text, and Groq's free plan only a short excerpt of it.
 const RANK: Record<string, number> = { google: 0, anthropic: 1, openai: 2, groq: 3 };
 const DEFAULT_MODEL: Record<string, string> = {
-  google: 'gemini-2.5-flash',
+  google: 'gemini-3.6-flash',
   anthropic: 'claude-sonnet-4-5',
   openai: 'gpt-4.1-mini',
   groq: 'openai/gpt-oss-120b',
@@ -439,8 +440,9 @@ serve(async (req) => {
           }
         }
         if (file.text.length < MIN_TEXT_CHARS) {
-          lastError =
-            'This PDF looks like a scan with no readable text. Upload photos of each page instead, or add a Google (Gemini) or Anthropic key under Settings → AI Assistant.';
+          // Never over an earlier failure: if a key that can read scans failed, that is the reason to show.
+          lastError ||=
+            'This PDF looks like a scan with no readable text. Add a Google (Gemini) or Anthropic key under Settings → AI Assistant, or upload the original PDF from the carrier.';
           continue;
         }
       }
