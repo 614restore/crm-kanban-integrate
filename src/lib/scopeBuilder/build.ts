@@ -451,11 +451,20 @@ export function buildScope(input: BuildInput): BuiltData {
   const allowedSiding = carrier?.lines.filter((l) => l.unit === "SF" && /siding/i.test(l.description)).map((l) => l.qty) ?? [];
   const fullSiding = trades.includes("siding") && Math.max(0, ...allowedSiding) < input.wallAreaSqft / 2;
 
+  // A measured roof replacement covers the carrier's shingle-by-shingle repairs and roofing minimum, the same way.
+  const fullRoof = trades.includes("roof") && !!m;
+  const isRoofRepair = (l: CarrierLine) =>
+    /roofing labor minimum/i.test(l.description) ||
+    (l.unit === "EA" && /per shingle|3[\s-]*tab.*shingle/i.test(l.description));
+  const zeroed: number[] = [];
+
   // Whatever else is on the carrier's scope stays as they wrote it, including other trades: a supplement
   // has to carry everything already on the original.
   for (const l of (carrier?.lines ?? []).filter((l) => open.has(l) || !inScope(l))) {
     carrierOp += l.op;
-    const dropped = fullSiding && /siding labor minimum/i.test(l.description);
+    const repair = fullRoof && isRoofRepair(l);
+    if (repair) zeroed.push(l.num);
+    const dropped = repair || (fullSiding && /siding labor minimum/i.test(l.description));
     const permit = /building permit/i.test(l.description);
     const [, code, symbility] = CARRIER_CODES.find(([re]) => re.test(l.description)) ?? [];
     lines.push({
@@ -475,6 +484,10 @@ export function buildScope(input: BuildInput): BuiltData {
       carrierQty: `${l.qty.toFixed(2)} ${l.unit}`,
     });
   }
+  if (zeroed.length)
+    warnings.push(
+      `Set to zero because this estimate replaces the roof: carrier line(s) ${zeroed.join(", ")}. If one is for a different roof, put its quantity back.`
+    );
   // On a supplement the original items come first, in the carrier's order, then the new ones.
   if (carrier) {
     const place = (l: BuiltLine) => (l.carrierNums ? Math.min(...l.carrierNums) : Number.MAX_SAFE_INTEGER);

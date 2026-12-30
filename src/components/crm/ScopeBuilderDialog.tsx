@@ -31,6 +31,7 @@ import {
   computeTotals,
   renderReportHtml,
   reportPdf,
+  sectionOf,
   type ReportVisit,
 } from "@/lib/scopeBuilder/report";
 
@@ -54,6 +55,9 @@ const TRADES: { id: Trade; label: string }[] = [
   { id: "gutters", label: "Gutters" },
   { id: "interior", label: "Interior" },
 ];
+
+/** The section each trade prints under. */
+const SECTION: Record<Trade, string> = { roof: "Roofing", siding: "Siding", gutters: "Gutters", interior: "Interior" };
 
 /** Carriers generally allow overhead & profit once a job needs three or more trades. */
 const defaultOp = (trades: Trade[]) => (trades.length >= 3 ? 10 : 0);
@@ -152,6 +156,8 @@ export default function ScopeBuilderDialog({
   const [wallArea, setWallArea] = useState(0);
   const [wallDetails, setWallDetails] = useState<WallDetails | null>(null);
   const [trades, setTrades] = useState<Trade[]>(["roof"]);
+  // Set while asking which trades to estimate, before building from a scope and a report.
+  const [asked, setAsked] = useState<Trade[] | null>(null);
   const [insured, setInsured] = useState(customerName);
   const [address, setAddress] = useState(customerAddress);
   const [claim, setClaim] = useState("");
@@ -260,6 +266,7 @@ export default function ScopeBuilderDialog({
     try {
       const result = await work();
       setBuilt(null);
+      setAsked(null);
       return result;
     } catch (e) {
       console.error(e);
@@ -365,11 +372,34 @@ export default function ScopeBuilderDialog({
     setOverhead(defaultOp(next));
     setProfit(defaultOp(next));
     setBuilt(null);
+    setAsked(null);
   };
 
-  const build = () => {
+  const carrierSections = (carrier?.lines ?? []).map((l) => sectionOf(l));
+  const onCarrier = (id: Trade) => carrierSections.filter((s) => s === SECTION[id]).length;
+  const otherSections = [...new Set(carrierSections)].filter((s) => !Object.values(SECTION).includes(s));
+
+  /** A scope and a report can cover different trades, so ask before building; nothing gets left out unseen. */
+  const askOrBuild = () => {
+    if (!carrier || built || !(report || wallArea)) return build(trades);
+    setAsked(
+      TRADES.map((t) => t.id).filter(
+        (id) => trades.includes(id) || onCarrier(id) > 0 || (id === "roof" && !!report) || (id === "siding" && !!wallArea)
+      )
+    );
+  };
+
+  const build = (chosen: Trade[]) => {
+    // A changed choice of trades brings its usual overhead and profit, as ticking the boxes does.
+    const changed = chosen.length !== trades.length || chosen.some((id) => !trades.includes(id));
+    const overheadPct = changed ? defaultOp(chosen) : overhead;
+    const profitPct = changed ? defaultOp(chosen) : profit;
+    setTrades(chosen);
+    setOverhead(overheadPct);
+    setProfit(profitPct);
+    setAsked(null);
     const measurements = report ? combine(report, picked) : null;
-    if (!measurements && !carrier && !(wallArea && trades.includes("siding"))) {
+    if (!measurements && !carrier && !(wallArea && chosen.includes("siding"))) {
       toast.error("Upload a measurement report or an insurance scope first.");
       return;
     }
@@ -382,7 +412,7 @@ export default function ScopeBuilderDialog({
         insured,
         address,
         claimNumber: claim,
-        trades: TRADES.map((t) => t.id).filter((id) => trades.includes(id)),
+        trades: TRADES.map((t) => t.id).filter((id) => chosen.includes(id)),
         measurements,
         wallAreaSqft: wallArea,
         walls: wallDetails,
@@ -390,8 +420,8 @@ export default function ScopeBuilderDialog({
         wastePct: waste,
         sidingWastePct: sidingWaste,
         overhangIn: overhang,
-        overheadPct: overhead,
-        profitPct: profit,
+        overheadPct,
+        profitPct,
         remembered: loadPrices(companyId),
       });
     setBuilt(next);
@@ -407,7 +437,7 @@ export default function ScopeBuilderDialog({
             if (i !== index) return l;
             const next = { ...l, ...change };
             // A new price or quantity is taxed at the carrier's rate; a line the carrier left untaxed stays so.
-            const untaxed = l.priceFrom === "carrier" && !l.tax;
+            const untaxed = l.priceFrom === "carrier" && !l.tax && l.qty > 0;
             if (b.taxRate && !untaxed && ("qty" in change || "price" in change))
               next.tax = lineTax(next.key, next.qty, next.price, b.taxRate);
             return next;
@@ -761,7 +791,7 @@ export default function ScopeBuilderDialog({
                 ? "Loading the scope on this customer…"
                 : "The PDF the carrier sent"
           )}
-          {trades.includes("siding") &&
+          {(trades.includes("siding") || asked?.includes("siding")) &&
             upload(
               "Wall report, EagleView or AerialReports (for siding)",
               (f) => void readWalls(f),
@@ -875,8 +905,57 @@ export default function ScopeBuilderDialog({
           </button>
         </div>
 
+        {asked && (
+          <div className="mt-4 rounded-lg border border-blue-200 bg-blue-50 p-3">
+            <p className="text-sm font-medium text-gray-900">Which trades need to be estimated?</p>
+            {TRADES.map((t) => (
+              <label key={t.id} className="mt-2 flex items-start gap-2 text-sm text-gray-800">
+                <input
+                  type="checkbox"
+                  className="mt-1"
+                  checked={asked.includes(t.id)}
+                  onChange={() =>
+                    setAsked(asked.includes(t.id) ? asked.filter((id) => id !== t.id) : [...asked, t.id])
+                  }
+                />
+                <span>
+                  {t.label}
+                  <span className="block text-xs text-gray-600">
+                    {onCarrier(t.id)
+                      ? `${onCarrier(t.id)} item(s) on the carrier's scope`
+                      : "Not on the carrier's scope"}
+                    {t.id === "roof" && (report ? " · roof report loaded" : " · no roof report yet, so no new roof lines")}
+                    {t.id === "siding" && (wallArea ? " · wall report loaded" : " · no wall report yet, so no new siding lines")}
+                  </span>
+                </span>
+              </label>
+            ))}
+            {otherSections.length > 0 && (
+              <p className="mt-2 text-xs text-gray-600">
+                Also on the carrier's scope and kept as written: {otherSections.join(", ")}.
+              </p>
+            )}
+            {asked.length >= 3 && (
+              <p className="mt-1 text-xs text-gray-600">
+                With three or more trades, 10% overhead and profit is filled in. You can change it above.
+              </p>
+            )}
+            <div className="mt-3 flex gap-2">
+              <button
+                onClick={() => build(asked)}
+                disabled={!asked.length}
+                className="rounded-lg bg-blue-600 px-3 py-2 text-sm font-medium text-white disabled:opacity-50"
+              >
+                Build with these trades
+              </button>
+              <button onClick={() => setAsked(null)} className="rounded-lg px-3 py-2 text-sm text-gray-600">
+                Cancel
+              </button>
+            </div>
+          </div>
+        )}
         <button
-          onClick={build}
+          onClick={askOrBuild}
           disabled={reading || searching || loadingCarrier}
           className="mt-3 flex items-center gap-2 rounded-lg bg-blue-600 px-4 py-2 text-sm font-medium text-white hover:bg-blue-700 disabled:opacity-50"
         >

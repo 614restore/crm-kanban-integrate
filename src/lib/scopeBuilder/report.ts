@@ -107,7 +107,7 @@ const SECTION_WORDS: [string, RegExp][] = [
   ],
 ];
 
-export const sectionOf = (l: ReportLine) =>
+export const sectionOf = (l: Pick<ReportLine, "section" | "description">) =>
   l.section ?? SECTION_WORDS.find(([, words]) => words.test(l.description))?.[0] ?? "Other items";
 
 /** A scope with two or more trades prints in trade sections, the way a carrier's does. */
