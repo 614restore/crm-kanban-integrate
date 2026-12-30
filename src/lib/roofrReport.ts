@@ -457,7 +457,38 @@ export interface EagleViewWallsReport {
   outsideCornerCount: number;
   // ── Wall height (0 = not found, derived from area/perimeter if possible) ──
   wallHeightFt: number;
+  /** Who measured it, when not EagleView; used in line descriptions. */
+  vendor?: string;
 }
+
+/**
+ * AerialReports "Wall Standard Report". Areas are gross (no window or door deductions) and corners are
+ * not split into inside and outside, so the count is carried as outside corners.
+ */
+const parseAerialWalls = (text: string): EagleViewWallsReport => {
+  const area = extractNum(text, [/Total\s+Wall\s+Area\s+([\d,.]+)\s*SF/i]);
+  if (area === 0) throw new Error('Could not read the wall area from this AerialReports wall report.');
+  return {
+    vendor: 'AerialReports',
+    address: extractStr(text, [/(\d+\s[^,📍]{3,60},\s*[A-Za-z .'-]{2,40},\s*[A-Z]{2}\s+\d{5})/u])
+      .replace(/\s+,/g, ',')
+      .replace(/\s+-\s+/g, '-'),
+    source: 'eagleview-walls',
+    totalWallAreaSqft: area,
+    // Nothing is deducted in this report, so net siding area is the gross wall area.
+    totalSidingAreaSqft: area,
+    totalMasonryAreaSqft: 0,
+    windowAreaSqft: 0,
+    doorAreaSqft: 0,
+    wallPerimeterFt: extractNum(text, [/Wall\s+Bottom\s*\(\s*FT\s*\)\s*([\d,.]+)/i]),
+    eaveLinearFt: extractNum(text, [/Wall\s+Top\s*\(\s*FT\s*\)\s*([\d,.]+)/i]),
+    windowCount: 0,
+    doorCount: 0,
+    insideCornerCount: 0,
+    outsideCornerCount: extractNum(text, [/Corner\s+Count\s+(\d+)/i]),
+    wallHeightFt: 0,
+  };
+};
 
 export const parseEagleViewWallsReportFromFile = async (file: File): Promise<EagleViewWallsReport> => {
   const arrayBuffer = await file.arrayBuffer();
@@ -481,8 +512,12 @@ export const parseEagleViewWallsReportFromFile = async (file: File): Promise<Eag
   // eslint-disable-next-line no-control-regex -- PDF text extraction leaves null characters
   const text = fullText.replace(/\u0000/g, '').replace(/\s+/g, ' ').trim();
 
+  if (/AerialReports/i.test(text) && /WALL\s+(?:STANDARD\s+REPORT|SUMMARY)/i.test(text)) {
+    return parseAerialWalls(text);
+  }
+
   if (!/eagle\s*view/i.test(text)) {
-    throw new Error('This does not appear to be an EagleView report.');
+    throw new Error('This does not appear to be an EagleView or AerialReports wall report.');
   }
   if (!/Total\s+Siding\s+Area/i.test(text) && !/Wall\s+Area/i.test(text)) {
     throw new Error('This does not appear to be an EagleView Walls report. Please upload the EagleView Walls PDF.');
@@ -663,9 +698,10 @@ export const buildEagleViewWallsLineItems = (
 
 
   // ── Flag labels for descriptions ──────────────────────────────────────────
-  const measured = (name: string) => `EagleView measured ${name}.`;
+  const vendor = report.vendor ?? 'EagleView';
+  const measured = (name: string) => `${vendor} measured ${name}.`;
   const estimated = (formula: string) =>
-    `⚠ Estimated (${formula} — EV report did not include this value; verify on site).`;
+    `⚠ Estimated (${formula} — ${report.vendor ?? 'EV'} report did not include this value; verify on site).`;
 
   type SidingItem = { aliases: string[]; quantity: number; unit: string; description: string };
   const items: SidingItem[] = [

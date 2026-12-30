@@ -5,6 +5,7 @@ import { supabase } from '@/lib/supabase';
 import { useAuth } from '@/lib/authContext';
 import { formatCurrency } from '@/lib/crmData';
 import { compressForUpload } from '@/lib/imageUtils';
+import ScopeBuilderDialog from './ScopeBuilderDialog';
 
 /**
  * Upload the carrier's insurance scope of work, let the AI read it, then review the figures and apply
@@ -86,6 +87,8 @@ interface Scope {
 }
 
 interface Props {
+  customerName: string;
+  customerAddress: string;
   contactId: string;
   companyId: string;
   /** The customer's Project Value now, so replacing a different one can be confirmed. */
@@ -355,8 +358,9 @@ function ScopeBreakdown({ x }: { x: Extracted }) {
 
 type CoverageCols = Omit<CoverageRow, 'label' | 'name' | 'areas' | 'highlights'>;
 
-export default function InsuranceScopePanel({ contactId, companyId, currentProjectValue, onApplied }: Props) {
+export default function InsuranceScopePanel({ contactId, companyId, customerName, customerAddress, currentProjectValue, onApplied }: Props) {
   const { profile } = useAuth();
+  const [building, setBuilding] = useState(false);
   const fileRef = useRef<HTMLInputElement>(null);
   const [scopes, setScopes] = useState<Scope[]>([]);
   const [loading, setLoading] = useState(true);
@@ -518,6 +522,12 @@ export default function InsuranceScopePanel({ contactId, companyId, currentProje
       <div className="flex flex-wrap items-center justify-between gap-3">
         <h3 className="text-lg font-semibold text-gray-900">Insurance Scope of Work</h3>
         <button
+          onClick={() => setBuilding(true)}
+          className="ml-auto whitespace-nowrap px-3 py-1.5 text-sm font-medium text-gray-700 bg-gray-100 rounded-lg hover:bg-gray-200"
+        >
+          Build Scope Estimate
+        </button>
+        <button
           onClick={() => fileRef.current?.click()}
           disabled={!!working}
           className="whitespace-nowrap inline-flex items-center gap-2 px-3 py-1.5 text-sm font-medium text-blue-700 bg-blue-50 rounded-lg hover:bg-blue-100 disabled:opacity-50"
@@ -536,6 +546,14 @@ export default function InsuranceScopePanel({ contactId, companyId, currentProje
           }}
         />
       </div>
+      {building && (
+        <ScopeBuilderDialog
+          companyId={companyId}
+          customerName={customerName}
+          customerAddress={customerAddress}
+          onClose={() => setBuilding(false)}
+        />
+      )}
       <p className="text-sm text-gray-500 mt-1">
         Upload the carrier&apos;s scope or estimate (PDF or photo). The AI reads it and finds the claim total for you to review.
       </p>

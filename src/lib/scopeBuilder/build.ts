@@ -1,0 +1,528 @@
+/**
+ * Turns roof measurements (and the carrier's scope, when there is one) into the
+ * data for the printed estimate. Prices are only ever the carrier's, or ones a
+ * person has entered before; anything else stays blank.
+ */
+import type { CarrierLine, CarrierScope } from "./carrier";
+import { round2, type ReportData, type ReportLine } from "./report";
+
+export type Trade = "roof" | "siding" | "gutters" | "interior";
+
+export interface Measurements {
+  source: string;
+  areaSqft: number;
+  eavesFt: number;
+  rakesFt: number;
+  ridgesFt: number;
+  hipsFt: number;
+  valleysFt: number;
+  stepFt: number;
+  facets: number;
+  pitch: string;
+}
+
+export interface RememberedPrice {
+  price: number;
+  taxPerUnit: number;
+}
+
+export interface BuildInput {
+  company: ReportData["company"];
+  insured: string;
+  address: string;
+  claimNumber: string;
+  trades: Trade[];
+  measurements: Measurements | null;
+  wallAreaSqft: number;
+  carrier: CarrierScope | null;
+  wastePct: number;
+  /** Eave overhang, used for the ice barrier's 24" inside the wall line. */
+  overhangIn: number;
+  overheadPct: number;
+  profitPct: number;
+  remembered: Record<string, RememberedPrice>;
+}
+
+export interface BuiltLine extends ReportLine {
+  /** Identifies the item for remembering its price. */
+  key: string;
+  priceFrom: "carrier" | "saved" | "none";
+}
+
+export type BuiltData = Omit<ReportData, "lines"> & { lines: BuiltLine[]; warnings: string[] };
+
+// Symbility codes are taken from the company's own sample estimate. Items it does not list get none.
+const SYMBILITY: Record<string, string> = {
+  tearoff: "RFG-REM-LAM",
+  shingles: "RFG-SHG-LAM",
+  felt: "RFG-UND-15L",
+  ice: "RFG-UND-IWS",
+  starter: "RFG-STR-UNI",
+  drip: "RFG-DRP-ALM",
+  ridge: "RFG-RDG-HPR",
+  step: "RFG-FLS-STP",
+};
+
+/** Lines kept from the carrier's scope that the sample estimate has codes for: [match, Xactimate, Symbility]. */
+const CARRIER_CODES: [RegExp, string, string][] = [
+  [/pipe (jack|flashing)/i, "RFG FLPIPE", "RFG-FLS-PIP"],
+  [/turtle/i, "RFG VENTT", "RFG-VNT-TRT"],
+  [/exhaust cap.*6\D{0,6}8/i, "RFG EXCAP8", "RFG-VNT-EXH"],
+  [/remove.*charge.*high roof/i, "RFG HIGH-", "RFG-REM-HGH"],
+  [/charge for high roof/i, "RFG HIGH", "RFG-INS-HGH"],
+  [/tarp/i, "TMP TARP+", "TMP-TRP-001"],
+  [/building permit/i, "RFG PERMIT", "GEN-PRM-001"],
+];
+
+export const tradeOf = (description: string): Trade | "general" => {
+  const d = description.toLowerCase();
+  if (/gutter|downspout/.test(d)) return "gutters";
+  if (
+    /drywall|ceiling|carpet|baseboard|wallpaper|cabinet|interior|texture|seal\/prime|floor(?!\s*perimeter)|insulation|paint the (walls|ceiling)/.test(
+      d
+    )
+  )
+    return "interior";
+  if (
+    /shingle|roof|felt|underlayment|ice & water|drip edge|ridge|starter course|flashing|turtle|pipe jack|exhaust cap|valley|skylight|cricket|chimney/.test(
+      d
+    )
+  )
+    return "roof";
+  if (/siding|house ?wrap|fascia|soffit|shutter|window|screen|j-channel|corner post/.test(d))
+    return "siding";
+  return "general";
+};
+
+const lf = (n: number) => `${n.toFixed(2)} LF`;
+/** Shingles are sold in thirds of a square (bundles). */
+const toBundles = (squares: number) => Math.ceil(squares * 3 - 1e-6) / 3;
+
+interface Wanted {
+  key: string;
+  trade: Trade;
+  code: string;
+  description: string;
+  tag: ReportLine["tag"];
+  qty: number;
+  unit: string;
+  match?: RegExp;
+  not?: RegExp;
+}
+
+export function buildScope(input: BuildInput): BuiltData {
+  const { carrier, measurements: m, trades } = input;
+  const ohio = /\bOH\b|\bOhio\b/.test(input.address);
+  const warnings = [...(carrier?.warnings ?? [])];
+  const inScope = (l: CarrierLine) => {
+    const t = tradeOf(l.description);
+    return t === "general" || trades.includes(t);
+  };
+  const open = new Set(carrier?.lines.filter(inScope) ?? []);
+  const wanted: Wanted[] = [];
+  const add = (w: Wanted) => {
+    if (w.qty > 0.004) wanted.push({ ...w, qty: round2(w.qty) });
+  };
+
+  let iceSf = 0;
+  if (trades.includes("roof") && m) {
+    const rise = parseFloat(m.pitch) || 0;
+    const slope = Math.sqrt(1 + (rise / 12) ** 2);
+    // 24" inside the wall line, measured along the slope, plus the overhang; 36" minimum at 8/12 and steeper.
+    const widthIn = Math.max(input.overhangIn * slope + 24, rise >= 8 ? 36 : 0);
+    iceSf = round2((m.eavesFt * widthIn) / 12 + m.valleysFt * 3);
+    const carrierIce = carrier?.lines.find((l) => /ice (&|and) water/i.test(l.description));
+    if (carrierIce && carrierIce.qty > iceSf) iceSf = carrierIce.qty;
+    const squares = m.areaSqft / 100;
+    const edges = m.eavesFt + m.rakesFt;
+
+    add({
+      key: "tearoff",
+      trade: "roof",
+      code: "RFG ARMV",
+      description: "Tear off, haul & dispose of comp. shingles - Laminated",
+      tag: "",
+      qty: squares,
+      unit: "SQ",
+      match: /(tear off|remove).*shingle/i,
+      not: /additional charge/i,
+    });
+    add({
+      key: "shingles",
+      trade: "roof",
+      code: "RFG 300",
+      description: `Laminated comp. shingle roofing, without felt (${input.wastePct}% waste, rounded up to full bundles)`,
+      tag: "",
+      qty: toBundles(squares * (1 + input.wastePct / 100)),
+      unit: "SQ",
+      match: /shingle rfg|shingle roofing|laminated - comp|3 tab/i,
+      not: /tear off|remove|starter|ridge|additional charge/i,
+    });
+    add({
+      key: "felt",
+      trade: "roof",
+      code: "RFG FELT15",
+      description: "Roofing underlayment (roof area less the ice & water barrier)",
+      tag: "",
+      qty: Math.max(0, m.areaSqft - iceSf) / 100,
+      unit: "SQ",
+      match: /felt|underlayment/i,
+      not: /without felt|w\/out felt|shingle/i,
+    });
+    add({
+      key: "ice",
+      trade: "roof",
+      code: "RFG IWS",
+      description: "Ice & water barrier (eaves and valleys)",
+      tag: ohio ? "CODE" : "",
+      qty: iceSf,
+      unit: "SF",
+      match: /ice (&|and) water/i,
+    });
+    add({
+      key: "starter",
+      trade: "roof",
+      code: "RFG ASTR",
+      description: "Asphalt starter course (eaves + rakes)",
+      tag: "MFR",
+      qty: edges,
+      unit: "LF",
+      match: /starter/i,
+      not: /shingle rfg/i,
+    });
+    add({
+      key: "drip",
+      trade: "roof",
+      code: "RFG DRIP",
+      description: "Drip edge (eaves + rakes)",
+      tag: "MFR",
+      qty: edges,
+      unit: "LF",
+      match: /drip edge/i,
+    });
+    add({
+      key: "ridge",
+      trade: "roof",
+      code: "RFG RIDGC",
+      description: "Hip / ridge cap, composition shingles",
+      tag: "",
+      qty: m.ridgesFt + m.hipsFt,
+      unit: "LF",
+      match: /ridge cap|hip \/ ridge/i,
+    });
+    add({
+      key: "step",
+      trade: "roof",
+      code: "RFG STEP",
+      description: "Step flashing at roof-to-wall intersections",
+      tag: ohio ? "CODE" : "",
+      qty: m.stepFt,
+      unit: "LF",
+      match: /step flashing/i,
+    });
+    if (rise >= 7 && !carrier?.lines.some((l) => /steep/i.test(l.description))) {
+      add({
+        key: "steep",
+        trade: "roof",
+        code: "RFG STEEP",
+        description: `Additional charge for steep roof (${m.pitch})`,
+        tag: "",
+        qty: squares,
+        unit: "SQ",
+      });
+    }
+  }
+  if (
+    trades.includes("gutters") &&
+    m &&
+    !carrier?.lines.some((l) => tradeOf(l.description) === "gutters")
+  ) {
+    add({
+      key: "gutter",
+      trade: "gutters",
+      code: "SFG GUTA",
+      description: "Gutter, aluminum, remove and replace (eaves)",
+      tag: "",
+      qty: m.eavesFt,
+      unit: "LF",
+    });
+  }
+  if (trades.includes("siding") && input.wallAreaSqft) {
+    const theirs =
+      carrier?.lines.filter(
+        (l) => l.unit === "SF" && /siding/i.test(l.description) && !/wrap/i.test(l.description)
+      ) ?? [];
+    // A carrier's "R&R" price covers both halves, so it is compared with one line, not two.
+    if (theirs.some((l) => /(R&R|remove (and|&) replace)/i.test(l.description))) {
+      add({
+        key: "siding-rr",
+        trade: "siding",
+        code: "SDG",
+        description: "Remove and replace siding",
+        tag: "",
+        qty: input.wallAreaSqft,
+        unit: "SF",
+        match: /siding/i,
+        not: /wrap/i,
+      });
+    } else {
+      add({
+        key: "siding-off",
+        trade: "siding",
+        code: "SDG",
+        description: "Remove siding",
+        tag: "",
+        qty: input.wallAreaSqft,
+        unit: "SF",
+        match: /(remove|tear off).*siding/i,
+        not: /wrap/i,
+      });
+      add({
+        key: "siding",
+        trade: "siding",
+        code: "SDG",
+        description: "Siding, install (10% waste)",
+        tag: "",
+        qty: input.wallAreaSqft * 1.1,
+        unit: "SF",
+        match: /siding/i,
+        not: /remove|tear off|wrap|detach/i,
+      });
+    }
+    if (!carrier?.lines.some((l) => /house ?wrap/i.test(l.description))) {
+      add({
+        key: "housewrap",
+        trade: "siding",
+        code: "SDG WRAP",
+        description: "House wrap",
+        tag: "",
+        qty: input.wallAreaSqft,
+        unit: "SF",
+      });
+    }
+    const allowed = Math.max(0, ...theirs.map((l) => l.qty));
+    if (allowed && allowed < input.wallAreaSqft / 2) {
+      warnings.push(
+        `The carrier allows ${allowed} SF of siding; this estimate replaces all ${input.wallAreaSqft} SF in the wall report. Keep it only if you are claiming the whole house.`
+      );
+    }
+  }
+
+  const lines: BuiltLine[] = [];
+  let carrierOp = 0;
+  const priced = (key: string, qty: number) => {
+    const s = input.remembered[key];
+    return s
+      ? { price: s.price, tax: round2(s.taxPerUnit * qty), priceFrom: "saved" as const }
+      : { price: null, tax: 0, priceFrom: "none" as const };
+  };
+
+  for (const w of wanted) {
+    const hits = [...open].filter(
+      (l) => w.match?.test(l.description) && !w.not?.test(l.description) && l.unit === w.unit
+    );
+    hits.forEach((h) => open.delete(h));
+    const hit = hits[0];
+    carrierOp += hits.reduce((s, h) => s + h.op, 0);
+    lines.push({
+      key: w.key,
+      code: w.code,
+      symbility: SYMBILITY[w.key],
+      description: w.description,
+      tag: w.tag,
+      qty: w.qty,
+      unit: w.unit,
+      carrierRcv: round2(hits.reduce((s, h) => s + h.rcv - h.op, 0)),
+      ...(hit && hit.price > 0
+        ? {
+            price: hit.price,
+            tax: round2((hit.tax / hit.qty) * w.qty),
+            priceFrom: "carrier" as const,
+          }
+        : priced(w.key, w.qty)),
+    });
+  }
+  // Whatever else is on the carrier's scope stays as they wrote it.
+  for (const l of open) {
+    carrierOp += l.op;
+    const [, code, symbility] = CARRIER_CODES.find(([re]) => re.test(l.description)) ?? [];
+    lines.push({
+      key: l.description.toLowerCase(),
+      code: code ?? "—",
+      symbility,
+      description: `${l.description} (per carrier)`,
+      tag: "",
+      qty: l.qty,
+      unit: l.unit,
+      price: l.price || null,
+      tax: l.tax,
+      priceFrom: l.price ? "carrier" : "none",
+      carrierRcv: round2(l.rcv - l.op),
+    });
+  }
+
+  const excluded = carrier?.lines.filter((l) => !inScope(l)) ?? [];
+  const notes: string[] = [];
+  if (excluded.length) {
+    const sum = round2(excluded.reduce((s, l) => s + l.rcv, 0));
+    notes.push(
+      `Not part of this scope and not compared: ${excluded.length} carrier line(s) totalling $${sum.toFixed(2)}.`
+    );
+  }
+  if (!ohio)
+    warnings.push("Building-code citations are only built in for Ohio, so this estimate has none.");
+
+  const codeNotes: ReportData["codeNotes"] = [];
+  const has = (key: string) => lines.some((l) => l.key === key);
+  if (ohio) {
+    if (has("ice"))
+      codeNotes.push({
+        title: "Ice barrier (905.1.2)",
+        text: "Where a history of ice forming is designated, a self-adhering sheet (or two cemented layers) extends from the lowest roof edges to at least 24 inches inside the exterior wall line, measured along the slope.",
+      });
+    if (has("step"))
+      codeNotes.push({
+        title: "Wall flashing (903.2.1, 905.2.8.3)",
+        text: "Flashing is required at wall and roof intersections. Against a vertical sidewall it is continuous or step flashing, at least 4 inches high and 4 inches wide.",
+      });
+    if (has("drip") || has("starter"))
+      codeNotes.push({
+        title: "Drip edge and starter course (905.1)",
+        text: "Roof coverings are installed in accordance with the manufacturer's installation instructions.",
+      });
+    if (has("tearoff"))
+      codeNotes.push({
+        title: "Roof replacement (908.3)",
+        text: "Replacement includes removing the existing roof covering down to the deck.",
+      });
+  }
+
+  const measurements: ReportData["measurements"] = [];
+  const row = (
+    item: string,
+    ours: number,
+    text: string,
+    theirs: number | null,
+    theirsText: string,
+    use: string
+  ) => {
+    const diff = theirs === null ? null : round2(ours - theirs);
+    measurements.push({
+      item,
+      measured: text,
+      carrier: theirs === null ? "—" : theirsText,
+      note: carrier
+        ? diff === null
+          ? use
+          : diff === 0
+            ? "Matches"
+            : `${diff > 0 ? "+" : ""}${diff.toFixed(2)}`
+        : use,
+      tone: diff ? "changed" : undefined,
+    });
+  };
+  if (trades.includes("siding") && input.wallAreaSqft) {
+    // The largest siding line, so a separate remove and install pair is not counted twice.
+    const sf = Math.max(
+      0,
+      ...(carrier?.lines
+        .filter(
+          (l) => l.unit === "SF" && /siding/i.test(l.description) && !/wrap/i.test(l.description)
+        )
+        .map((l) => l.qty) ?? [])
+    );
+    row(
+      "Wall area (siding)",
+      input.wallAreaSqft,
+      `${input.wallAreaSqft} SF`,
+      sf || null,
+      `${sf} SF`,
+      "Siding quantities"
+    );
+  }
+  if (m) {
+    const c = carrier;
+    row(
+      "Total roof area",
+      m.areaSqft,
+      `${m.areaSqft.toFixed(0)} SF (${(m.areaSqft / 100).toFixed(2)} SQ)`,
+      c?.surfaceAreaSqft ?? null,
+      `${c?.surfaceAreaSqft} SF`,
+      "Tear-off, shingles, underlayment"
+    );
+    row("Eaves", m.eavesFt, lf(m.eavesFt), null, "", "Ice barrier, starter, drip edge");
+    row("Rakes", m.rakesFt, lf(m.rakesFt), null, "", "Starter, drip edge");
+    row(
+      "Eaves + rakes",
+      m.eavesFt + m.rakesFt,
+      lf(m.eavesFt + m.rakesFt),
+      c?.perimeterFt ?? null,
+      `${c?.perimeterFt} LF`,
+      "Starter, drip edge"
+    );
+    row(
+      "Ridges + hips",
+      m.ridgesFt + m.hipsFt,
+      lf(m.ridgesFt + m.hipsFt),
+      c?.ridgeFt ?? null,
+      `${c?.ridgeFt} LF`,
+      "Ridge cap"
+    );
+    if (m.valleysFt) row("Valleys", m.valleysFt, lf(m.valleysFt), null, "", "Ice barrier");
+    if (m.stepFt) row("Step flashing", m.stepFt, lf(m.stepFt), null, "", "Step flashing");
+    row("Pitch / facets", 0, `${m.pitch} (${m.facets} facets)`, null, "", "Steepness charges");
+  }
+
+  const varianceNotes: ReportData["varianceNotes"] = carrier
+    ? lines.flatMap((l) => {
+        if (l.price === null)
+          return [
+            { title: `${l.description} (TBD)`, text: "Price to be confirmed; not in the totals." },
+          ];
+        const diff = round2(l.qty * l.price + l.tax - l.carrierRcv);
+        if (Math.abs(diff) < 0.02) return [];
+        const why =
+          l.carrierRcv === 0
+            ? `Not paid on the carrier's scope: ${l.qty.toFixed(2)} ${l.unit}.`
+            : `Full scope quantity is ${l.qty.toFixed(2)} ${l.unit}.`;
+        return [
+          {
+            title: `${l.description} ${diff > 0 ? "+" : "−"}$${Math.abs(diff).toFixed(2)}`,
+            text: why,
+          },
+        ];
+      })
+    : [];
+
+  const title =
+    trades.join() === "roof"
+      ? "Full Roof Replacement Estimate"
+      : trades.join() === "siding"
+        ? "Siding Replacement Estimate"
+        : "Scope of Work Estimate";
+
+  return {
+    title,
+    company: input.company,
+    subtitle: `${trades.map((t) => t[0].toUpperCase() + t.slice(1)).join(", ")} • Xactimate formatted scope`,
+    insured: input.insured,
+    claimNumber: input.claimNumber,
+    address: input.address,
+    carrierName: carrier ? `${carrier.carrierName} scope` : "",
+    carrierOp: round2(carrierOp),
+    priceBasis: carrier?.priceList
+      ? `Unit prices marked by the carrier are from its estimate ${carrier.estimateId} (price list ${carrier.priceList}). Items marked TBD are not included in any total.`
+      : "Items marked TBD are not included in any total.",
+    measuredLabel: m?.source ?? "Measured",
+    measurements,
+    lines,
+    overheadPct: input.overheadPct,
+    profitPct: input.profitPct,
+    codeHeading:
+      "Code and installation basis (Residential Code of Ohio, OAC 4101:8-9-01, effective July 1, 2019)",
+    codeNotes,
+    varianceNotes,
+    notes,
+    warnings,
+  };
+}
