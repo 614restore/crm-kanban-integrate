@@ -90,6 +90,14 @@ function combine(report: RoofrParsedReport, picked: number[]): Measurements | nu
   };
 }
 
+const toBase64 = (file: File) =>
+  new Promise<string>((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(String(reader.result).split(",")[1] ?? "");
+    reader.onerror = () => reject(reader.error);
+    reader.readAsDataURL(file);
+  });
+
 const field = "w-full rounded-lg border border-gray-300 px-2 py-1.5 text-sm";
 
 export default function ScopeBuilderDialog({
@@ -147,11 +155,19 @@ export default function ScopeBuilderDialog({
 
   const readCarrier = (file: File) =>
     read("insurance scope", async () => {
-      const scope = parseCarrierRows(await readPdfRows(file));
-      if (!scope.lines.length)
-        throw new Error(
-          "No line items were found. A scanned or photographed scope cannot be read here."
-        );
+      let scope = parseCarrierRows(await readPdfRows(file));
+      if (!scope.lines.length) {
+        // A scan, or a layout the built-in reader does not know: the company's AI key reads it.
+        toast.info("Reading this scope with your AI key. This can take a minute or two.");
+        const { data, error } = await supabase.functions.invoke("read-insurance-scope", {
+          body: { company_id: companyId, lines_pdf: await toBase64(file) },
+        });
+        if (error) throw error;
+        const result = data as { ok?: boolean; error?: string; scope?: CarrierScope };
+        if (!result?.ok || !result.scope)
+          throw new Error(result?.error ?? "No line items were found.");
+        scope = result.scope;
+      }
       setCarrier(scope);
       if (scope.insured && !customerName) setInsured(scope.insured);
       if (scope.address && !customerAddress) setAddress(scope.address);
@@ -481,7 +497,7 @@ export default function ScopeBuilderDialog({
             (f) => void readCarrier(f),
             carrier
               ? `Read: ${carrier.lines.length} lines from ${carrier.carrierName}`
-              : "The PDF the carrier sent, not a scan"
+              : "The PDF the carrier sent"
           )}
           {trades.includes("siding") &&
             upload(
