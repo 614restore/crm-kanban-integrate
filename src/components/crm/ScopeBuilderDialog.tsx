@@ -108,6 +108,7 @@ export default function ScopeBuilderDialog({
   const [overhang, setOverhang] = useState(12);
   const [overhead, setOverhead] = useState(0);
   const [profit, setProfit] = useState(0);
+  const [dualCodes, setDualCodes] = useState(false);
   const [visits, setVisits] = useState<ReportVisit[]>([]);
   const [built, setBuilt] = useState<BuiltData | null>(null);
   const [priceList, setPriceList] = useState<
@@ -168,6 +169,7 @@ export default function ScopeBuilderDialog({
     read("wall report", async () => {
       const walls = await parseEagleViewWallsReportFromFile(file);
       setWallArea(walls.totalSidingAreaSqft || walls.totalWallAreaSqft);
+      if (walls.address && !address) setAddress(walls.address);
     });
 
   const toggleTrade = (id: Trade) => {
@@ -180,7 +182,7 @@ export default function ScopeBuilderDialog({
 
   const build = () => {
     const measurements = report ? combine(report, picked) : null;
-    if (!measurements && !carrier) {
+    if (!measurements && !carrier && !(wallArea && trades.includes("siding"))) {
       toast.error("Upload a measurement report or an insurance scope first.");
       return;
     }
@@ -257,6 +259,7 @@ export default function ScopeBuilderDialog({
       ...built,
       overheadPct: overhead,
       profitPct: profit,
+      dualCodes,
       lines: built.lines.filter((l) => l.description.trim()),
       visits: visits.filter((v) => v.finding.trim() || v.photos.length),
     };
@@ -343,6 +346,10 @@ export default function ScopeBuilderDialog({
               {t.label}
             </label>
           ))}
+          <label className="ml-auto inline-flex items-center gap-2 text-sm text-gray-800">
+            <input type="checkbox" checked={dualCodes} onChange={() => setDualCodes((v) => !v)} />
+            Xactimate / Symbility format
+          </label>
         </div>
 
         <div className="mt-3 grid grid-cols-1 gap-3 sm:grid-cols-2">
@@ -360,7 +367,7 @@ export default function ScopeBuilderDialog({
           )}
           {trades.includes("siding") &&
             upload(
-              "EagleView wall report (for siding)",
+              "Wall report, EagleView or AerialReports (for siding)",
               (f) => void readWalls(f),
               wallArea ? `Read: ${wallArea} SF of siding` : "PDF"
             )}

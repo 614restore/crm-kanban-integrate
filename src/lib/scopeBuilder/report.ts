@@ -6,6 +6,8 @@
 
 export interface ReportLine {
   code: string;
+  /** Symbility item code; empty when we do not have one. */
+  symbility?: string;
   description: string;
   /** "CODE" (building code), "MFR" (manufacturer instructions) or "". */
   tag: "CODE" | "MFR" | "";
@@ -30,6 +32,9 @@ export interface ReportVisit {
 }
 
 export interface ReportData {
+  title?: string;
+  /** Print Xactimate and Symbility code columns side by side. */
+  dualCodes?: boolean;
   visits?: ReportVisit[];
   company: { name: string; contactLines: string[] };
   subtitle: string;
@@ -126,7 +131,9 @@ export function renderReportHtml(d: ReportData): string {
   const rows = d.lines
     .map((l, i) => {
       const rcv = lineRcv(l);
-      return `<tr${l.highlight ? ' class="changed"' : ''}><td>${i + 1}</td><td class="code">${esc(l.code)}</td><td>${
+      return `<tr${l.highlight ? ' class="changed"' : ''}><td>${i + 1}</td><td class="code">${esc(l.code)}</td>${
+        d.dualCodes ? `<td class="code">${esc(l.symbility || "—")}</td>` : ""
+      }<td>${
         l.tag ? `<b class="tag">${l.tag} —</b> ` : ""
       }${esc(l.description)}</td><td class="r">${l.qty.toFixed(2)}</td><td>${esc(l.unit)}</td>
 <td class="r">${l.price === null ? "TBD" : money(l.price)}</td><td class="r">${l.price === null ? "—" : money(l.tax)}</td>
@@ -146,12 +153,12 @@ export function renderReportHtml(d: ReportData): string {
     diff: string,
     cls: string
   ) =>
-    `<tr class="${cls}"><td colspan="6" class="r">${label}</td><td class="r">${tax}</td><td class="r">${scope}</td>${
+    `<tr class="${cls}"><td colspan="${d.dualCodes ? 7 : 6}" class="r">${label}</td><td class="r">${tax}</td><td class="r">${scope}</td>${
       compare ? `<td class="r">${carrier}</td><td class="r">${diff}</td>` : ""
     }</tr>`;
 
   const lineTable = `<table class="lines">
-<thead><tr><th>#</th><th>Item</th><th>Description</th><th class="r">Qty</th><th>Unit</th><th class="r">Unit price</th><th class="r">Tax</th><th class="r">${
+<thead><tr><th>#</th>${d.dualCodes ? "<th>Xactimate</th><th>Symbility</th>" : "<th>Item</th>"}<th>Description</th><th class="r">Qty</th><th>Unit</th><th class="r">Unit price</th><th class="r">Tax</th><th class="r">${
     compare ? "Full scope RCV" : "RCV"
   }</th>${compare ? `<th class="r">${esc(d.carrierName)} RCV</th><th class="r">Variance</th>` : ""}</tr></thead>
 <tbody>${rows}
@@ -241,14 +248,16 @@ ul { margin: 4px 0 0; padding-left: 16px; }
 .photos { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 12px; }
 .photos img { width: calc(50% - 4px); height: 2.6in; object-fit: contain; border: 1px solid #c9d4e3; break-inside: avoid; }
 </style></head><body>
-<header><div><h1>Full Roof Replacement Estimate</h1><div class="sub">${esc(d.subtitle)}</div></div>
+<header><div><h1>${esc(d.title ?? "Full Roof Replacement Estimate")}</h1><div class="sub">${esc(
+  d.dualCodes ? d.subtitle.replace("Xactimate formatted", "Xactimate & Symbility formatted") : d.subtitle
+)}</div></div>
 <div class="co"><b>${esc(d.company.name)}</b>${d.company.contactLines.map((c) => `<div>${esc(c)}</div>`).join("")}</div></header>
 ${heading(compare ? `Measurement basis & variance vs. ${d.carrierName}` : "Measurement basis")}
 <table class="info"><tbody>
 <tr><td>Insured / customers</td><td>${esc(d.insured)}</td><td>Claim number</td><td>${esc(d.claimNumber || "—")}</td></tr>
 <tr><td>Property address</td><td colspan="3">${esc(d.address)}</td></tr></tbody></table>
 ${measurementTable}
-${heading("Line-item estimate")}
+${heading(d.dualCodes ? "Line-item estimate (Xactimate & Symbility format)" : "Line-item estimate")}
 ${d.priceBasis ? `<div class="note">${esc(d.priceBasis)}</div>` : ""}
 ${lineTable}
 ${d.codeNotes.length ? `<div class="box"><b>${esc(d.codeHeading)}</b>${bullets(d.codeNotes)}</div>` : ""}

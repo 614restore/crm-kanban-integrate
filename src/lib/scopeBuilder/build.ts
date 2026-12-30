@@ -51,6 +51,29 @@ export interface BuiltLine extends ReportLine {
 
 export type BuiltData = Omit<ReportData, "lines"> & { lines: BuiltLine[]; warnings: string[] };
 
+// Symbility codes are taken from the company's own sample estimate. Items it does not list get none.
+const SYMBILITY: Record<string, string> = {
+  tearoff: "RFG-REM-LAM",
+  shingles: "RFG-SHG-LAM",
+  felt: "RFG-UND-15L",
+  ice: "RFG-UND-IWS",
+  starter: "RFG-STR-UNI",
+  drip: "RFG-DRP-ALM",
+  ridge: "RFG-RDG-HPR",
+  step: "RFG-FLS-STP",
+};
+
+/** Lines kept from the carrier's scope that the sample estimate has codes for: [match, Xactimate, Symbility]. */
+const CARRIER_CODES: [RegExp, string, string][] = [
+  [/pipe (jack|flashing)/i, "RFG FLPIPE", "RFG-FLS-PIP"],
+  [/turtle/i, "RFG VENTT", "RFG-VNT-TRT"],
+  [/exhaust cap.*6\D{0,6}8/i, "RFG EXCAP8", "RFG-VNT-EXH"],
+  [/remove.*charge.*high roof/i, "RFG HIGH-", "RFG-REM-HGH"],
+  [/charge for high roof/i, "RFG HIGH", "RFG-INS-HGH"],
+  [/tarp/i, "TMP TARP+", "TMP-TRP-001"],
+  [/building permit/i, "RFG PERMIT", "GEN-PRM-001"],
+];
+
 export const tradeOf = (description: string): Trade | "general" => {
   const d = description.toLowerCase();
   if (/gutter|downspout/.test(d)) return "gutters";
@@ -224,38 +247,65 @@ export function buildScope(input: BuildInput): BuiltData {
       unit: "LF",
     });
   }
-  if (
-    trades.includes("siding") &&
-    input.wallAreaSqft &&
-    !carrier?.lines.some((l) => tradeOf(l.description) === "siding")
-  ) {
-    add({
-      key: "siding-off",
-      trade: "siding",
-      code: "SDG",
-      description: "Remove siding",
-      tag: "",
-      qty: input.wallAreaSqft,
-      unit: "SF",
-    });
-    add({
-      key: "housewrap",
-      trade: "siding",
-      code: "SDG WRAP",
-      description: "House wrap",
-      tag: "",
-      qty: input.wallAreaSqft,
-      unit: "SF",
-    });
-    add({
-      key: "siding",
-      trade: "siding",
-      code: "SDG",
-      description: "Siding, install (10% waste)",
-      tag: "",
-      qty: input.wallAreaSqft * 1.1,
-      unit: "SF",
-    });
+  if (trades.includes("siding") && input.wallAreaSqft) {
+    const theirs =
+      carrier?.lines.filter(
+        (l) => l.unit === "SF" && /siding/i.test(l.description) && !/wrap/i.test(l.description)
+      ) ?? [];
+    // A carrier's "R&R" price covers both halves, so it is compared with one line, not two.
+    if (theirs.some((l) => /(R&R|remove (and|&) replace)/i.test(l.description))) {
+      add({
+        key: "siding-rr",
+        trade: "siding",
+        code: "SDG",
+        description: "Remove and replace siding",
+        tag: "",
+        qty: input.wallAreaSqft,
+        unit: "SF",
+        match: /siding/i,
+        not: /wrap/i,
+      });
+    } else {
+      add({
+        key: "siding-off",
+        trade: "siding",
+        code: "SDG",
+        description: "Remove siding",
+        tag: "",
+        qty: input.wallAreaSqft,
+        unit: "SF",
+        match: /(remove|tear off).*siding/i,
+        not: /wrap/i,
+      });
+      add({
+        key: "siding",
+        trade: "siding",
+        code: "SDG",
+        description: "Siding, install (10% waste)",
+        tag: "",
+        qty: input.wallAreaSqft * 1.1,
+        unit: "SF",
+        match: /siding/i,
+        not: /remove|tear off|wrap|detach/i,
+      });
+    }
+    if (!carrier?.lines.some((l) => /house ?wrap/i.test(l.description))) {
+      add({
+        key: "housewrap",
+        trade: "siding",
+        code: "SDG WRAP",
+        description: "House wrap",
+        tag: "",
+        qty: input.wallAreaSqft,
+        unit: "SF",
+      });
+    }
+    const allowed = Math.max(0, ...theirs.map((l) => l.qty));
+    if (allowed && allowed < input.wallAreaSqft / 2) {
+      warnings.push(
+        `The carrier allows ${allowed} SF of siding; this estimate replaces all ${input.wallAreaSqft} SF in the wall report. Keep it only if you are claiming the whole house.`
+      );
+    }
   }
 
   const lines: BuiltLine[] = [];
@@ -277,6 +327,7 @@ export function buildScope(input: BuildInput): BuiltData {
     lines.push({
       key: w.key,
       code: w.code,
+      symbility: SYMBILITY[w.key],
       description: w.description,
       tag: w.tag,
       qty: w.qty,
@@ -294,9 +345,11 @@ export function buildScope(input: BuildInput): BuiltData {
   // Whatever else is on the carrier's scope stays as they wrote it.
   for (const l of open) {
     carrierOp += l.op;
+    const [, code, symbility] = CARRIER_CODES.find(([re]) => re.test(l.description)) ?? [];
     lines.push({
       key: l.description.toLowerCase(),
-      code: "—",
+      code: code ?? "—",
+      symbility,
       description: `${l.description} (per carrier)`,
       tag: "",
       qty: l.qty,
@@ -368,6 +421,25 @@ export function buildScope(input: BuildInput): BuiltData {
       tone: diff ? "changed" : undefined,
     });
   };
+  if (trades.includes("siding") && input.wallAreaSqft) {
+    // The largest siding line, so a separate remove and install pair is not counted twice.
+    const sf = Math.max(
+      0,
+      ...(carrier?.lines
+        .filter(
+          (l) => l.unit === "SF" && /siding/i.test(l.description) && !/wrap/i.test(l.description)
+        )
+        .map((l) => l.qty) ?? [])
+    );
+    row(
+      "Wall area (siding)",
+      input.wallAreaSqft,
+      `${input.wallAreaSqft} SF`,
+      sf || null,
+      `${sf} SF`,
+      "Siding quantities"
+    );
+  }
   if (m) {
     const c = carrier;
     row(
@@ -422,7 +494,15 @@ export function buildScope(input: BuildInput): BuiltData {
       })
     : [];
 
+  const title =
+    trades.join() === "roof"
+      ? "Full Roof Replacement Estimate"
+      : trades.join() === "siding"
+        ? "Siding Replacement Estimate"
+        : "Scope of Work Estimate";
+
   return {
+    title,
     company: input.company,
     subtitle: `${trades.map((t) => t[0].toUpperCase() + t.slice(1)).join(", ")} • Xactimate formatted scope`,
     insured: input.insured,
