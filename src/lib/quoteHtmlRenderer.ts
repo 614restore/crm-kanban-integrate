@@ -3,6 +3,8 @@
 // No React Native dependencies — generates a self-contained HTML string
 // suitable for display in an <iframe srcDoc={...}>.
 
+import { claimRows } from '@/lib/claimInfo';
+import { formatFullAddress } from '@/lib/formatAddress';
 import { canHideBranding, normalizeTier } from './planLimits';
 import { getMeasurementSummary } from './measurementSummary';
 import { calculateCancellationDeadline, getLegalNotice } from './legalNotices';
@@ -294,6 +296,7 @@ export const generateQuoteHTML = ({
       <div class="hero-meta-card">
         <div class="hero-meta-label">Prepared For</div>
         <div class="hero-meta-value">${escapeHtml(truncateForCover(`${customer.first_name || ''} ${customer.last_name || ''}`.trim(), 90))}</div>
+        ${formatFullAddress(customer) ? `<div style="font-size:12px;margin-top:3px;overflow-wrap:anywhere;">${escapeHtml(formatFullAddress(customer))}</div>` : ''}
       </div>
       <div class="hero-meta-card">
         <div class="hero-meta-label">Prepared By</div>
@@ -308,6 +311,12 @@ export const generateQuoteHTML = ({
         <div class="hero-meta-value">${escapeHtml(quote.quote_number)}</div>
       </div>
     </div>
+    ${claimRows(quote, customer).length ? `<div class="hero-meta-card" style="margin-top:10px;">
+      <div class="hero-meta-label">Insurance Claim</div>
+      <div style="display:flex;flex-wrap:wrap;gap:4px 18px;font-size:12px;">
+        ${claimRows(quote, customer).map(([label, value]) => `<span>${label}: <strong>${escapeHtml(value)}</strong></span>`).join('')}
+      </div>
+    </div>` : ''}
   `;
 
   // Stacked layout: photo block on top, dark content block below.
@@ -739,6 +748,7 @@ export const generateQuoteHTML = ({
             ${address ? `<div style="font-size:14px; color:#6b7280; margin-top:4px;">${address}</div>` : ''}
             ${quote.customer?.email ? `<div style="font-size:14px; color:#6b7280; margin-top:2px;">${quote.customer.email}</div>` : ''}
             ${quote.customer?.phone ? `<div style="font-size:14px; color:#6b7280; margin-top:2px;">${quote.customer.phone}</div>` : ''}
+            ${claimRows(quote, customer).map(([label, value]) => `<div style="font-size:13px; color:#111827; margin-top:4px;">${label}: <strong>${escapeHtml(value)}</strong></div>`).join('')}
           </div>
           <div style="background:#f9fafb; border-radius:12px; padding:20px;">
             <div style="font-size:11px; font-weight:700; letter-spacing:1.5px; color:#9ca3af; text-transform:uppercase; margin-bottom:10px;">Project</div>
@@ -1561,8 +1571,8 @@ export const generateQuoteHTML = ({
     const issueDate = new Date(quote.created_at || Date.now()).toLocaleDateString('en-US', { month: 'long', day: 'numeric', year: 'numeric' });
     const custName = `${customer.first_name || ''} ${customer.last_name || ''}`.trim();
     const addr = [customer?.address, customer?.city, customer?.state].filter(Boolean).join(', ');
-    const insCompany = (quote as any).insurance_company_name || '';
-    const claimNum = (quote as any).claim_number || '';
+    const insCompany = (quote as any).insurance_company_name || (customer as any)?.insurance_company || '';
+    const claimNum = (quote as any).claim_number || (customer as any)?.claim_number || '';
 
     const row = (label: string, value: string, sub?: string, bold?: boolean, color?: string) => `
       <div style="display:flex;justify-content:space-between;align-items:center;padding:11px 20px;border-bottom:1px solid #f3f4f6;">
