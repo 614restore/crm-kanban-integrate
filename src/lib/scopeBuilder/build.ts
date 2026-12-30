@@ -618,27 +618,6 @@ export function buildScope(input: BuildInput): BuiltData {
     row("Pitch / facets", 0, `${m.pitch} (${m.facets} facets)`, null, "", "Steepness charges");
   }
 
-  const varianceNotes: ReportData["varianceNotes"] = carrier
-    ? lines.flatMap((l) => {
-        if (l.price === null)
-          return [
-            { title: `${l.description} (TBD)`, text: "Price to be confirmed; not in the totals." },
-          ];
-        const diff = round2(l.qty * l.price + l.tax - l.carrierRcv);
-        if (Math.abs(diff) < 0.02) return [];
-        const why =
-          l.carrierRcv === 0
-            ? `Not paid on the carrier's scope: ${l.qty.toFixed(2)} ${l.unit}.`
-            : `Full scope quantity is ${l.qty.toFixed(2)} ${l.unit}.`;
-        return [
-          {
-            title: `${l.description} ${diff > 0 ? "+" : "−"}$${Math.abs(diff).toFixed(2)}`,
-            text: why,
-          },
-        ];
-      })
-    : [];
-
   const title =
     trades.join() === "roof"
       ? "Full Roof Replacement Estimate"
@@ -667,7 +646,6 @@ export function buildScope(input: BuildInput): BuiltData {
       has("housewrap") ? "4101:8-7-01 and 8-9-01" : "4101:8-9-01"
     }, effective July 1, 2019)`,
     codeNotes,
-    varianceNotes,
     notes,
     warnings,
     taxRate,

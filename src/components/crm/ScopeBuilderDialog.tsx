@@ -155,8 +155,16 @@ export default function ScopeBuilderDialog({
   const [overhead, setOverhead] = useState(0);
   const [profit, setProfit] = useState(0);
   const [dualCodes, setDualCodes] = useState(false);
+  const [deductible, setDeductible] = useState(0);
+  // Whether the estimate says which prices are estimates; the choice is kept on this device.
+  const noteKey = `scope-price-note:${companyId}`;
+  const [priceNote, setPriceNote] = useState(() => localStorage.getItem(noteKey) !== "off");
   const [visits, setVisits] = useState<ReportVisit[]>([]);
   const [built, setBuilt] = useState<BuiltData | null>(null);
+  const [company, setCompany] = useState<{ name?: string; phone?: string } | null>(null);
+  useEffect(() => {
+    void db.getCompany(companyId).then(setCompany).catch(console.error);
+  }, [companyId]);
   const [priceList, setPriceList] = useState<
     { item_name: string; unit: string; good_price: number }[]
   >([]);
@@ -203,6 +211,10 @@ export default function ScopeBuilderDialog({
         if (error) throw error;
         const found = (data ?? []).map((s) => s.extracted as ScopeExtract | null).find((x) => x?.claim_number);
         await fillClaim(found ?? null);
+        const { data: customer } = await supabase.from("customers").select("deductible").eq("id", contactId).single();
+        const onScope = (data ?? []).map((s) => Number((s.extracted as ScopeExtract | null)?.deductible)).find((n) => n > 0);
+        const amount = Number(customer?.deductible) || onScope || 0;
+        setDeductible((current) => current || amount);
         const latest = (data ?? []).find((s) => s.status === "read" || s.status === "applied");
         if (!latest) return;
         // Lines read before are kept with the scope, so a scan is only read by the AI once.
@@ -357,10 +369,10 @@ export default function ScopeBuilderDialog({
     }
     const contacts = [
       [profile?.first_name, profile?.last_name].filter(Boolean).join(" "),
-      profile?.companies?.phone,
+      company?.phone || profile?.companies?.phone,
     ].filter((v): v is string => !!v);
     const next = buildScope({
-        company: { name: profile?.companies?.name ?? "", contactLines: contacts },
+        company: { name: company?.name || profile?.companies?.name || "", contactLines: contacts },
         insured,
         address,
         claimNumber: claim,
@@ -522,15 +534,21 @@ export default function ScopeBuilderDialog({
   /** The report as it stands, for printing or saving. */
   const reportData = () => {
     if (!built) return null;
+    const today = new Date();
+    const date = [today.getMonth() + 1, today.getDate(), today.getFullYear()]
+      .map((n) => String(n).padStart(2, "0"))
+      .join("-");
     const data = {
       ...built,
+      fileName: `${(insured || customerName).trim()} - ${date} - INS scope`,
       overheadPct: overhead,
       profitPct: profit,
       dualCodes,
+      deductible,
       lines: built.lines
         .filter((l) => l.description.trim())
         .map((l) =>
-          l.priceFrom === "online" || l.priceFrom === "ai" ? { ...l, highlight: true } : l
+          priceNote && (l.priceFrom === "online" || l.priceFrom === "ai") ? { ...l, highlight: true } : l
         ),
       visits: visits.filter((v) => v.finding.trim() || v.photos.length),
     };
@@ -539,12 +557,12 @@ export default function ScopeBuilderDialog({
       l.priceFrom === "online" ? [`line ${i + 1}: ${l.source}`] : []
     );
     const aiLines = data.lines.flatMap((l, i) => (l.priceFrom === "ai" ? [i + 1] : []));
-    if (aiLines.length)
+    if (priceNote && aiLines.length)
       data.notes = [
         ...data.notes,
         `Line(s) ${aiLines.join(", ")} (shaded) are priced with representative market estimates from AI, not from a published, Xactimate or Symbility price list. Verify before relying on them.`,
       ];
-    if (sources.length)
+    if (priceNote && sources.length)
       data.notes = [
         ...data.notes,
         `Shaded lines listed here are priced from an online search, not from Xactimate or Symbility, and are estimates to be verified. Sources — ${sources.join("; ")}`,
@@ -572,10 +590,14 @@ export default function ScopeBuilderDialog({
     setSaving(true);
     try {
       const blob = await reportPdf(renderReportHtml(data));
-      // Dated to the minute, so each saved version is kept and can be told apart.
-      const when = new Date().toLocaleString("en-US", { dateStyle: "medium", timeStyle: "short" });
-      const name = `${data.title ?? "Full Roof Replacement Estimate"} - ${customerName} - ${when}.pdf`;
-      const upload = await secureUpload("documents", contactId, blob, `scope-${Date.now()}.pdf`, "application/pdf");
+      const name = `${data.fileName}.pdf`;
+      // The stored file has the same name, so a download keeps it; storage only takes plain characters.
+      // The folder keeps every saved version, even two on one day.
+      const stored = name
+        .normalize("NFKD")
+        .replace(/[\u0300-\u036f]/g, "")
+        .replace(/[^A-Za-z0-9 ()'&,._-]+/g, "");
+      const upload = await secureUpload("documents", contactId, blob, `scope-${Date.now()}/${stored}`, "application/pdf");
       const created = await db.createDocument({
         company_id: companyId,
         contact_id: contactId,
@@ -629,8 +651,15 @@ export default function ScopeBuilderDialog({
     frame.addEventListener("load", () =>
       setTimeout(() => {
         frame.contentWindow?.focus();
+        // Some browsers name a "Save as PDF" after this page rather than the frame.
+        const title = document.title;
+        document.title = data.fileName;
+        frame.contentWindow?.addEventListener("afterprint", () => (document.title = title), { once: true });
         frame.contentWindow?.print();
-        setTimeout(() => frame.remove(), 60000);
+        setTimeout(() => {
+          document.title = title;
+          frame.remove();
+        }, 60000);
       }, 400)
     );
     frame.srcdoc = renderReportHtml(data);
@@ -700,6 +729,17 @@ export default function ScopeBuilderDialog({
             <input type="checkbox" checked={dualCodes} onChange={() => setDualCodes((v) => !v)} />
             Xactimate / Symbility format
           </label>
+          <label className="inline-flex items-center gap-2 text-sm text-gray-800">
+            <input
+              type="checkbox"
+              checked={priceNote}
+              onChange={() => {
+                localStorage.setItem(noteKey, priceNote ? "off" : "on");
+                setPriceNote(!priceNote);
+              }}
+            />
+            Show estimated-price note
+          </label>
         </div>
 
         <div className="mt-3 grid grid-cols-1 gap-3 sm:grid-cols-2">
@@ -767,6 +807,7 @@ export default function ScopeBuilderDialog({
           {number("Eave overhang (inches)", overhang, setOverhang)}
           {number("Overhead %", overhead, setOverhead)}
           {number("Profit %", profit, setProfit)}
+          {number("Deductible ($)", deductible, setDeductible)}
         </div>
 
         <div className="mt-4">
