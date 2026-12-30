@@ -35,6 +35,8 @@ export interface WallDetails {
 export interface RememberedPrice {
   price: number;
   taxPerUnit: number;
+  /** Set when the price came from an online search, so it stays labelled. */
+  source?: string;
 }
 
 export interface BuildInput {
@@ -58,7 +60,9 @@ export interface BuildInput {
 export interface BuiltLine extends ReportLine {
   /** Identifies the item for remembering its price. */
   key: string;
-  priceFrom: "carrier" | "saved" | "none";
+  priceFrom: "carrier" | "saved" | "online" | "none";
+  /** The page an online price came from. */
+  source?: string;
 }
 
 export type BuiltData = Omit<ReportData, "lines"> & { lines: BuiltLine[]; warnings: string[] };
@@ -350,7 +354,12 @@ export function buildScope(input: BuildInput): BuiltData {
   const priced = (key: string, qty: number) => {
     const s = input.remembered[key];
     return s
-      ? { price: s.price, tax: round2(s.taxPerUnit * qty), priceFrom: "saved" as const }
+      ? {
+          price: s.price,
+          tax: round2(s.taxPerUnit * qty),
+          priceFrom: s.source ? ("online" as const) : ("saved" as const),
+          source: s.source,
+        }
       : { price: null, tax: 0, priceFrom: "none" as const };
   };
 

@@ -120,6 +120,7 @@ export default function ScopeBuilderDialog({
     { item_name: string; unit: string; good_price: number }[]
   >([]);
   const [reading, setReading] = useState(false);
+  const [searching, setSearching] = useState(false);
 
   useEffect(() => {
     void supabase
@@ -258,6 +259,63 @@ export default function ScopeBuilderDialog({
       (b) => b && { ...b, lines: b.lines.map((l, i) => (i === index ? { ...l, ...change } : l)) }
     );
 
+  /** Fills the lines that have no price from a live web search. */
+  const findPrices = async () => {
+    if (!built) return;
+    const missing = built.lines.filter((l) => l.price === null && l.description.trim());
+    // Only the town is sent, not the street address.
+    const place = address.match(/([^,\d]+),\s*([A-Z]{2}\b(?:\s+\d{5})?)\s*$/);
+    if (!place) {
+      toast.error("Add the city and state to the property address first, like Columbus, OH 43215.");
+      return;
+    }
+    setSearching(true);
+    let count = 0;
+    try {
+      // A few at a time, to stay inside the plan's per-minute limit.
+      for (let start = 0; start < missing.length; start += 4) {
+        const batch = missing.slice(start, start + 4);
+        const { data, error } = await supabase.functions.invoke("find-market-prices", {
+          body: {
+            company_id: companyId,
+            place: `${place[1].trim()}, ${place[2]}`,
+            lines: batch.map((l) => ({ description: l.description, unit: l.unit })),
+          },
+        });
+        if (error) throw error;
+        const result = data as {
+          ok?: boolean;
+          error?: string;
+          prices?: { index: number; price: number; url: string }[];
+        };
+        if (!result?.ok) throw new Error(result?.error ?? "The price search failed.");
+        const found = result.prices ?? [];
+        count += found.length;
+        setBuilt(
+          (b) =>
+            b && {
+              ...b,
+              lines: b.lines.map((l) => {
+                const hit = found.find(
+                  (f) =>
+                    batch[f.index]?.description === l.description && batch[f.index]?.unit === l.unit
+                );
+                return hit && l.price === null
+                  ? { ...l, price: hit.price, priceFrom: "online" as const, source: hit.url }
+                  : l;
+              }),
+            }
+        );
+      }
+      toast.success(`Found ${count} of ${missing.length} prices. Check each source.`);
+    } catch (e) {
+      console.error(e);
+      toast.error(e instanceof Error ? e.message : "The price search failed.");
+    } finally {
+      setSearching(false);
+    }
+  };
+
   const addLine = () =>
     setBuilt(
       (b) =>
@@ -304,15 +362,31 @@ export default function ScopeBuilderDialog({
       overheadPct: overhead,
       profitPct: profit,
       dualCodes,
-      lines: built.lines.filter((l) => l.description.trim()),
+      lines: built.lines
+        .filter((l) => l.description.trim())
+        .map((l) => (l.priceFrom === "online" ? { ...l, highlight: true } : l)),
       visits: visits.filter((v) => v.finding.trim() || v.photos.length),
     };
+
+    const sources = data.lines.flatMap((l, i) =>
+      l.priceFrom === "online" ? [`line ${i + 1}: ${l.source}`] : []
+    );
+    if (sources.length)
+      data.notes = [
+        ...data.notes,
+        `Shaded lines are priced from an online search, not from Xactimate or Symbility, and are estimates to be verified. Sources — ${sources.join("; ")}`,
+      ];
 
     // Keep the prices for next time, so a measurements-only scope starts filled in.
     const prices = loadPrices(companyId);
     data.lines.forEach((l) => {
       const key = l.key || l.description.trim().toLowerCase();
-      if (l.price !== null && l.qty) prices[key] = { price: l.price, taxPerUnit: l.tax / l.qty };
+      if (l.price !== null && l.qty)
+        prices[key] = {
+          price: l.price,
+          taxPerUnit: l.tax / l.qty,
+          source: l.priceFrom === "online" ? l.source : undefined,
+        };
     });
     localStorage.setItem(storageKey(companyId), JSON.stringify(prices));
 
@@ -578,7 +652,14 @@ export default function ScopeBuilderDialog({
                               ? "Carrier's price"
                               : l.priceFrom === "saved"
                                 ? "Price you used before"
-                                : "Entered"}
+                                : l.priceFrom === "online"
+                                  ? "Online estimate, check it: "
+                                  : "Entered"}
+                          {l.priceFrom === "online" && l.source && (
+                            <a href={l.source} target="_blank" rel="noreferrer" className="underline">
+                              source
+                            </a>
+                          )}
                         </span>
                       </td>
                       <td className="pr-2">
@@ -606,6 +687,7 @@ export default function ScopeBuilderDialog({
                             edit(i, {
                               price: e.target.value === "" ? null : Number(e.target.value),
                               priceFrom: "none",
+                              source: undefined,
                             })
                           }
                           className={field}
@@ -642,6 +724,16 @@ export default function ScopeBuilderDialog({
             >
               <Plus size={14} /> Add line
             </button>
+            {built.lines.some((l) => l.price === null) && (
+              <button
+                onClick={() => void findPrices()}
+                disabled={searching}
+                className="ml-4 mt-2 inline-flex items-center gap-1 text-sm font-medium text-blue-700 disabled:opacity-50"
+              >
+                {searching && <Loader2 size={14} className="animate-spin" />}
+                {searching ? "Searching…" : "Find prices online"}
+              </button>
+            )}
             <div className="mt-3 flex flex-wrap items-center justify-between gap-3 rounded-lg bg-gray-50 p-3">
               <p className="text-sm text-gray-700">
                 Total <strong>{formatCurrency(totals.grand)}</strong>
