@@ -24,6 +24,8 @@ interface Props {
   companyId: string;
   customerName: string;
   customerAddress: string;
+  /** A wall report to read on opening, for a siding scope. */
+  wallReport?: File;
   onClose: () => void;
 }
 
@@ -93,6 +95,7 @@ export default function ScopeBuilderDialog({
   companyId,
   customerName,
   customerAddress,
+  wallReport,
   onClose,
 }: Props) {
   const { profile } = useAuth();
@@ -171,6 +174,14 @@ export default function ScopeBuilderDialog({
       setWallArea(walls.totalSidingAreaSqft || walls.totalWallAreaSqft);
       if (walls.address && !address) setAddress(walls.address);
     });
+
+  useEffect(() => {
+    if (!wallReport) return;
+    setTrades(["siding"]);
+    void readWalls(wallReport);
+    // Once, for the report the dialog was opened with.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [wallReport]);
 
   const toggleTrade = (id: Trade) => {
     const next = trades.includes(id) ? trades.filter((t) => t !== id) : [...trades, id];

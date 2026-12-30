@@ -56,6 +56,7 @@ import AppointmentModal from './AppointmentModal';
 import ContactTemplateModal from './ContactTemplateModal';
 import ChangeOrderModal, { ChangeOrder } from './ChangeOrderModal';
 import InsuranceScopePanel from './InsuranceScopePanel';
+import ScopeBuilderDialog from './ScopeBuilderDialog';
 import CustomerPayments from './CustomerPayments';
 import JobCostsPanel from './JobCostsPanel';
 import HailTracePanel from './HailTracePanel';
@@ -360,6 +361,7 @@ export default function ContactDetail() {
   const [templateMessage, setTemplateMessage] = useState('');
   
   const [showRoofrPicker, setShowRoofrPicker] = useState(false);
+  const [wallReportFile, setWallReportFile] = useState<File | null>(null);
   const [contactQuotes, setContactQuotes] = useState<QuoteSummary[]>([]);
 
   // Reschedule-note picker
@@ -953,13 +955,28 @@ export default function ContactDetail() {
     }
   };
 
+  // A wall report has no roof measurements, so it opens Build Scope Estimate for siding instead.
+  const openIfWallReport = async (url: string, name: string): Promise<boolean> => {
+    try {
+      const { parseEagleViewWallsReportFromFile } = await import('@/lib/roofrReport');
+      const blob = await (await fetch(url)).blob();
+      const file = new File([blob], name, { type: 'application/pdf' });
+      await parseEagleViewWallsReportFromFile(file);
+      setWallReportFile(file);
+      toast.success('Wall report: opened in Build Scope Estimate for siding.');
+      return true;
+    } catch {
+      return false;
+    }
+  };
+
   const handleLoadRoofrMeasurements = async (doc: Document) => {
     const isPdf = doc.name?.toLowerCase().endsWith('.pdf') || doc.url?.toLowerCase().includes('.pdf');
     if (!isPdf) { toast.error('Only PDF files can be read as Roofr reports'); return; }
 
     toast.info(`Parsing ${doc.name}…`);
+    let url = doc.url;
     try {
-      let url = doc.url;
       if (!isHttpUrl(url) || isSupabaseStorageUrl(url)) {
         const { signedUrl } = await resolveDocumentSignedUrl(url);
         if (!signedUrl) throw new Error('Could not generate a download URL for this document');
@@ -986,6 +1003,7 @@ export default function ContactDetail() {
     } catch (error) {
       // After an update, an open tab asks for a file that is gone: reload to get the new one.
       if (isMissingChunkError(error) && reloadForNewBuild()) return;
+      if (await openIfWallReport(url, doc.name)) return;
       const msg = error instanceof Error ? error.message : String(error);
       toast.error(`Failed to parse PDF: ${msg}`, { duration: 8000 });
     }
@@ -995,8 +1013,8 @@ export default function ContactDetail() {
     setShowRoofrPicker(false);
     if (!contact) return;
     toast.info(`Parsing ${doc.name}…`);
+    let url = doc.url;
     try {
-      let url = doc.url;
       if (!isHttpUrl(url) || isSupabaseStorageUrl(url)) {
         const { signedUrl } = await resolveDocumentSignedUrl(url);
         if (!signedUrl) throw new Error('Could not generate a download URL for this document');
@@ -1026,6 +1044,7 @@ export default function ContactDetail() {
     } catch (error) {
       // After an update, an open tab asks for a file that is gone: reload to get the new one.
       if (isMissingChunkError(error) && reloadForNewBuild()) return;
+      if (await openIfWallReport(url, doc.name)) return;
       const msg = error instanceof Error ? error.message : String(error);
       toast.error(`Failed to parse PDF: ${msg}`, { duration: 8000 });
     }
@@ -5404,6 +5423,15 @@ export default function ContactDetail() {
             </div>
           </div>
         </div>
+      )}
+      {wallReportFile && contact && effectiveCompanyId && (
+        <ScopeBuilderDialog
+          companyId={effectiveCompanyId}
+          customerName={[contact.firstName, contact.lastName].filter(Boolean).join(' ')}
+          customerAddress={[contact.address, contact.city, [contact.state, contact.zip].filter(Boolean).join(' ')].filter(Boolean).join(', ')}
+          wallReport={wallReportFile}
+          onClose={() => setWallReportFile(null)}
+        />
       )}
     </div>
   );
