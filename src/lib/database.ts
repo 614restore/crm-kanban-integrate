@@ -1224,6 +1224,14 @@ class DatabaseService {
     return fromDbDocumentRow(data);
   }
 
+  /** Whether an uploaded insurance scope still reads this stored file, so it must not be removed with its listing. */
+  async isScopeFile(path: string): Promise<boolean> {
+    if (!path.includes('/insurance-scope/')) return false;
+    const { data, error } = await supabase.from('insurance_scopes').select('id').eq('file_path', path).limit(1);
+    // When that can't be checked, keep the file.
+    return !!error || !!data?.length;
+  }
+
   async deleteDocument(documentId: string): Promise<boolean> {
     const { error } = await supabase.from('documents').delete().eq('id', documentId);
     if (error) { console.error('Error deleting document:', error); return false; }

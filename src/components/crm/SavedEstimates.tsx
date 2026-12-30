@@ -6,7 +6,16 @@ import { formatCurrency } from '@/lib/crmData';
 import { buildDocumentDisplayUrl } from '@/lib/documentAccess';
 import { ESTIMATE_SAVED, summarizeEstimates, type SavedEstimate } from '@/lib/scopeBuilder/saved';
 
-export default function SavedEstimates({ contactId }: { contactId: string }) {
+interface ScopeFile {
+  id: string;
+  file_name: string;
+  file_path: string;
+  created_at: string;
+}
+
+/** `showOriginals` also lists the carrier's scopes as they were uploaded. */
+export default function SavedEstimates({ contactId, showOriginals }: { contactId: string; showOriginals?: boolean }) {
+  const [originals, setOriginals] = useState<ScopeFile[]>([]);
   const [rows, setRows] = useState<SavedEstimate[]>([]);
   const [carrierRcv, setCarrierRcv] = useState<number | null>(null);
   const [failed, setFailed] = useState(false);
@@ -26,6 +35,15 @@ export default function SavedEstimates({ contactId }: { contactId: string }) {
         .order('created_at', { ascending: false })
         .limit(1),
     ]);
+    if (showOriginals) {
+      const files = await supabase
+        .from('insurance_scopes')
+        .select('id, file_name, file_path, created_at')
+        .eq('customer_id', contactId)
+        .order('created_at', { ascending: false });
+      if (files.error) console.error(files.error);
+      setOriginals(files.data ?? []);
+    }
     setFailed(!!saved.error);
     if (saved.error) return console.error(saved.error);
     setCarrierRcv(scopes.data?.[0] ? Number(scopes.data[0].total_rcv) : null);
@@ -37,7 +55,18 @@ export default function SavedEstimates({ contactId }: { contactId: string }) {
         })
       )
     );
-  }, [contactId]);
+  }, [contactId, showOriginals]);
+
+  // Signed when clicked, so the link never goes stale.
+  const openOriginal = async (path: string) => {
+    const tab = window.open('', '_blank');
+    const { data, error } = await supabase.storage.from('documents').createSignedUrl(path, 3600);
+    if (error || !data) {
+      tab?.close();
+      toast.error('Could not open that scope.');
+    } else if (tab) tab.location.href = data.signedUrl;
+    else window.location.href = data.signedUrl;
+  };
 
   useEffect(() => {
     void load();
@@ -52,10 +81,31 @@ export default function SavedEstimates({ contactId }: { contactId: string }) {
   };
 
   if (failed) return <p className="mt-4 text-sm text-red-700">Could not load the saved estimates.</p>;
-  if (!rows.length) return null;
+  const originalList = originals.length > 0 && (
+    <div className="mt-4 border-t border-gray-100 pt-4">
+      <h4 className="text-sm font-semibold text-gray-900">Original insurance scope</h4>
+      <ul className="mt-2 divide-y divide-gray-100">
+        {originals.map((o) => (
+          <li key={o.id} className="flex items-center justify-between gap-2 py-2">
+            <div className="min-w-0">
+              <p className="wrap-anywhere text-sm font-medium text-gray-900">{o.file_name}</p>
+              <p className="text-xs text-gray-500">Uploaded {new Date(o.created_at).toLocaleDateString('en-US')}</p>
+            </div>
+            <button onClick={() => openOriginal(o.file_path)} className="text-sm font-medium text-blue-600 hover:underline">
+              Open
+            </button>
+          </li>
+        ))}
+      </ul>
+    </div>
+  );
+  if (!rows.length)
+    return showOriginals ? (originalList || <p className="mt-2 text-sm text-gray-400">No scope or estimate yet.</p>) : null;
   const { approved, pending } = summarizeEstimates(rows, carrierRcv);
 
   return (
+    <>
+    {originalList}
     <div className="mt-4 border-t border-gray-100 pt-4">
       <h4 className="text-sm font-semibold text-gray-900">Saved estimates</h4>
       <div className="mt-2 grid grid-cols-2 gap-3">
@@ -107,5 +157,6 @@ export default function SavedEstimates({ contactId }: { contactId: string }) {
         estimate, delete its PDF in Documents.
       </p>
     </div>
+    </>
   );
 }

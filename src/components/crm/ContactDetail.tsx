@@ -56,6 +56,7 @@ import AppointmentModal from './AppointmentModal';
 import ContactTemplateModal from './ContactTemplateModal';
 import ChangeOrderModal, { ChangeOrder } from './ChangeOrderModal';
 import InsuranceScopePanel from './InsuranceScopePanel';
+import SavedEstimates from './SavedEstimates';
 import ScopeBuilderDialog from './ScopeBuilderDialog';
 import CustomerPayments from './CustomerPayments';
 import JobCostsPanel from './JobCostsPanel';
@@ -803,7 +804,7 @@ export default function ContactDetail() {
           const ok = await db.deleteDocument(doc.id);
           if (!ok) { toast.error('Failed to delete document'); return; }
           const stored = doc.url ? extractStorageInfo(doc.url) : null;
-          if (stored && !(await deleteFile(stored.bucket, stored.path))) {
+          if (stored && !(await db.isScopeFile(stored.path)) && !(await deleteFile(stored.bucket, stored.path))) {
             console.warn('[ContactDetail] Document record deleted but storage file remained:', stored.path);
           }
           if (doc.type === 'measurement' && contact) {
@@ -1082,7 +1083,7 @@ export default function ContactDetail() {
         setQuoteExtras(Object.fromEntries((data || []).map((row: any) => [row.id, { shareToken: row.share_token ?? null, projectType: row.project_type ?? null }])));
       });
     return () => { cancelled = true; };
-  }, [contactId, profile?.company_id, quotesVersion]);
+  }, [contactId, profile?.company_id, quotesVersion, activeTab === 'documents']);
 
   // The top bar's refresh button: re-read quotes and payments (a customer may have just signed).
   useEffect(() => {
@@ -3234,7 +3235,7 @@ export default function ContactDetail() {
             {/* ── Measurements sub-tab ── */}
             {docSubTab === 'measurements' && (() => {
               const measurementDocs = contactDocuments.filter(d => d.type === 'measurement');
-              const roofDocs = measurementDocs.filter(d => d.category === 'roof' || (!d.category));
+              const roofDocs = measurementDocs.filter(d => d.category !== 'walls' && d.category !== 'premium');
               const wallsDocs = measurementDocs.filter(d => d.category === 'walls');
               const premiumDocs = measurementDocs.filter(d => d.category === 'premium');
 
@@ -4228,6 +4229,10 @@ export default function ContactDetail() {
         {activeTab === 'insurance' && (
           <div className="space-y-6">
             <CustomerClaimHeader contact={contact} />
+            <div className="rounded-xl border border-gray-200 bg-white p-5">
+              <h3 className="text-lg font-semibold text-gray-900">Insurance scope and estimates</h3>
+              <SavedEstimates contactId={contact.id} showOriginals />
+            </div>
             <div data-section="insurance-claims">
               <InsuranceTrackingView
                 contactId={contact.id}

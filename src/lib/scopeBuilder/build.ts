@@ -176,12 +176,14 @@ export function buildScope(input: BuildInput): BuiltData {
     if (carrierIce && carrierIce.qty > iceSf) iceSf = carrierIce.qty;
     const squares = m.areaSqft / 100;
     const edges = m.eavesFt + m.rakesFt;
+    // New shingles match what the carrier's scope shows. 3-tab has its own keys so a laminated price is never reused.
+    const threeTab = !!carrier?.lines.some((l) => /3[\s-]*tab/i.test(l.description) && !/starter|ridge/i.test(l.description));
 
     add({
-      key: "tearoff",
+      key: threeTab ? "tearoff-3tab" : "tearoff",
       trade: "roof",
-      code: "RFG ARMV",
-      description: "Tear off, haul & dispose of comp. shingles - Laminated",
+      code: threeTab ? "—" : "RFG ARMV",
+      description: `Tear off, haul & dispose of comp. shingles - ${threeTab ? "3 tab" : "Laminated"}`,
       tag: "",
       qty: squares,
       unit: "SQ",
@@ -189,10 +191,10 @@ export function buildScope(input: BuildInput): BuiltData {
       not: /additional charge/i,
     });
     add({
-      key: "shingles",
+      key: threeTab ? "shingles-3tab" : "shingles",
       trade: "roof",
-      code: "RFG 300",
-      description: `Laminated comp. shingle roofing, without felt (${input.wastePct}% waste, rounded up to full bundles)`,
+      code: threeTab ? "—" : "RFG 300",
+      description: `${threeTab ? "3 tab - 25 yr. comp." : "Laminated comp."} shingle roofing, without felt (${input.wastePct}% waste, rounded up to full bundles)`,
       tag: "",
       qty: toBundles(squares * (1 + input.wastePct / 100)),
       unit: "SQ",
@@ -539,7 +541,7 @@ export function buildScope(input: BuildInput): BuiltData {
         title: "Building permit",
         text: "Billed at the receipted cost where the local building department requires a permit.",
       });
-    if (has("tearoff"))
+    if (has("tearoff") || has("tearoff-3tab"))
       codeNotes.push({
         title: "Roof replacement (908.3)",
         text: "Replacement includes removing the existing roof covering down to the deck.",
