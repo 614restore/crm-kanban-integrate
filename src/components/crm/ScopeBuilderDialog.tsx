@@ -155,9 +155,31 @@ export default function ScopeBuilderDialog({
       setClaim(scope.claimNumber);
     });
 
+  const applyWalls = (walls: Awaited<ReturnType<typeof parseEagleViewWallsReportFromFile>>) => {
+    setWallArea(walls.totalSidingAreaSqft || walls.totalWallAreaSqft);
+    if (walls.address && !address) setAddress(walls.address);
+  };
+
   const readMeasurements = (file: File) =>
     read("measurement report", async () => {
-      const parsed = await parseRoofrPdfReport(file);
+      let parsed: Awaited<ReturnType<typeof parseRoofrPdfReport>> | null = null;
+      let failure: unknown;
+      try {
+        parsed = await parseRoofrPdfReport(file);
+      } catch (e) {
+        failure = e;
+      }
+      if (!parsed || (!parsed.totalRoofAreaSqft && !parsed.structures.length)) {
+        // A wall report has no roof measurements: read it as siding instead.
+        const walls = await parseEagleViewWallsReportFromFile(file).catch(() => null);
+        if (walls) {
+          setTrades((t) => (!report ? ["siding"] : t.includes("siding") ? t : [...t, "siding"]));
+          applyWalls(walls);
+          toast.success("That is a wall report, so it was read for siding.");
+          return;
+        }
+        if (!parsed) throw failure;
+      }
       setReport(parsed);
       setPicked(
         (parsed.structures.length ? parsed.structures : [parsed.reportSummary]).flatMap((s) =>
@@ -170,9 +192,7 @@ export default function ScopeBuilderDialog({
 
   const readWalls = (file: File) =>
     read("wall report", async () => {
-      const walls = await parseEagleViewWallsReportFromFile(file);
-      setWallArea(walls.totalSidingAreaSqft || walls.totalWallAreaSqft);
-      if (walls.address && !address) setAddress(walls.address);
+      applyWalls(await parseEagleViewWallsReportFromFile(file));
     });
 
   useEffect(() => {
