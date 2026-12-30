@@ -38,6 +38,8 @@ export interface ReportVisit {
 
 export interface ReportData {
   title?: string;
+  /** What a saved or printed copy is called. */
+  fileName?: string;
   /** Print Xactimate and Symbility code columns side by side. */
   dualCodes?: boolean;
   visits?: ReportVisit[];
@@ -62,9 +64,10 @@ export interface ReportData {
   carrierOp?: number;
   overheadPct: number;
   profitPct: number;
+  /** The homeowner's deductible, shown under the totals; 0 or unset leaves it off. */
+  deductible?: number;
   codeHeading: string;
   codeNotes: { title: string; text: string }[];
-  varianceNotes: { title: string; text: string }[];
   notes: string[];
 }
 
@@ -112,9 +115,25 @@ const signed = (n: number) => (n > 0 ? `+${money(n)}` : money(n));
 const bullets = (items: { title: string; text: string }[]) =>
   `<ul>${items.map((i) => `<li><b>${esc(i.title)}:</b> ${esc(i.text)}</li>`).join("")}</ul>`;
 
+/** Why each line differs from the carrier's scope, worked out from the lines as they are now. */
+const varianceNotes = (lines: ReportLine[]) =>
+  lines.flatMap((l) => {
+    const rcv = lineRcv(l);
+    if (rcv === null)
+      return [{ title: `${l.description} (TBD)`, text: "Price to be confirmed; not in the totals." }];
+    const diff = round2(rcv - l.carrierRcv);
+    if (Math.abs(diff) < 0.02) return [];
+    const why =
+      l.carrierRcv === 0
+        ? `Not paid on the carrier's scope: ${l.qty.toFixed(2)} ${l.unit}.`
+        : `Full scope quantity is ${l.qty.toFixed(2)} ${l.unit}.`;
+    return [{ title: `${l.description} ${signed(diff)}`, text: why }];
+  });
+
 export function renderReportHtml(d: ReportData): string {
   const t = computeTotals(d);
   const compare = !!d.carrierName;
+  const variances = compare ? varianceNotes(d.lines) : [];
   let section = 0;
   const heading = (title: string) => `<h2>${++section}. ${esc(title)}</h2>`;
 
@@ -219,6 +238,11 @@ ${
 ${totalRow("GRAND TOTAL (RCV)", money(t.tax), money(t.grand), money(t.carrierGrand), signed(round2(t.grand - t.carrierGrand)), "grand")}
 </tbody></table>`;
 
+  const deductibleRows = d.deductible
+    ? `<tr><td>Less deductible</td><td class="r">${money(-d.deductible)}</td></tr>
+<tr class="grand"><td>Grand total less deductible</td><td class="r">${money(Math.max(0, round2(t.grand - d.deductible)))}</td></tr>`
+    : "";
+
   const reconciliation = `<table class="recon">
 <thead><tr><th>Reconciliation component</th><th class="r">Amount</th></tr></thead><tbody>
 <tr><td>${esc(d.carrierName)} base RCV</td><td class="r">${money(t.carrierGrand)}</td></tr>
@@ -232,6 +256,7 @@ ${
 }
 <tr class="grand"><td>Full scope grand total</td><td class="r">${money(t.grand)}</td></tr>
 <tr class="subtotal"><td>Total difference vs. ${esc(d.carrierName)}</td><td class="r">${signed(round2(t.grand - t.carrierGrand))}</td></tr>
+${deductibleRows}
 </tbody></table>`;
 
   const visitDate = (iso: string) => {
@@ -254,7 +279,7 @@ ${
       ""
     );
 
-  return `<!doctype html><html><head><meta charset="utf-8"><title>Scope estimate — ${esc(d.insured)}</title>
+  return `<!doctype html><html><head><meta charset="utf-8"><title>${esc(d.fileName ?? `Scope estimate — ${d.insured}`)}</title>
 <style>
 @page { size: letter; margin: 0.5in 0.45in 0.6in;
   @bottom-left { content: "${footer}"; font: 8px Roboto, Helvetica, Arial, sans-serif; color: #7a8699; }
@@ -303,8 +328,10 @@ ${lineTable}
 ${d.codeNotes.length ? `<div class="box"><b>${esc(d.codeHeading)}</b>${bullets(d.codeNotes)}</div>` : ""}
 ${
   compare
-    ? `${heading("Variance breakdown & reconciliation")}${d.varianceNotes.length ? `<div class="box">${bullets(d.varianceNotes)}</div><br>` : ""}${reconciliation}`
-    : ""
+    ? `${heading("Variance breakdown & reconciliation")}${variances.length ? `<div class="box">${bullets(variances)}</div><br>` : ""}${reconciliation}`
+    : d.deductible
+      ? `<table class="recon"><tbody><tr><td>Grand total</td><td class="r">${money(t.grand)}</td></tr>${deductibleRows}</tbody></table>`
+      : ""
 }
 ${visits ? `${heading("Site visits & field testing")}${visits}` : ""}
 ${d.notes.map((n) => `<p class="note">${esc(n)}</p>`).join("")}
@@ -320,6 +347,11 @@ export async function reportPdf(html: string): Promise<Blob> {
   const frame = document.createElement("iframe");
   frame.scrolling = "no";
   frame.style.cssText = `position:fixed;left:0;top:0;width:${width}px;height:${pageHeight}px;border:0;opacity:0;pointer-events:none;z-index:-1;`;
+  // html2canvas finds where text sits by measuring a small image in this page; the app's
+  // "images are blocks" styling throws that off and every line of text prints low.
+  const fix = document.createElement("style");
+  fix.textContent = "body > div > img { display: inline !important; }";
+  document.head.appendChild(fix);
   try {
     await new Promise((resolve) => {
       frame.onload = resolve;
@@ -373,5 +405,6 @@ export async function reportPdf(html: string): Promise<Blob> {
     return pdf.output("blob");
   } finally {
     frame.remove();
+    fix.remove();
   }
 }
