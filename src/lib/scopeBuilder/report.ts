@@ -20,6 +20,11 @@ export interface ReportLine {
   carrierRcv: number;
   /** Shaded in the table: an addition being requested. */
   highlight?: boolean;
+  /** Against the carrier's scope; unset (a line typed in by hand) counts as new. */
+  origin?: "original" | "revised" | "new";
+  /** The carrier's line numbers and quantity for this item. */
+  carrierNums?: number[];
+  carrierQty?: string;
 }
 
 /** A dated field visit (brittle test, matching check) with its photos. */
@@ -128,16 +133,42 @@ export function renderReportHtml(d: ReportData): string {
     )
     .join("")}</tbody></table>`;
 
+  // On a supplement: where each line stands against the carrier's scope. An original line edited here shows as revised.
+  const originOf = (l: ReportLine) => {
+    const rcv = lineRcv(l);
+    if (l.origin === "original" && rcv !== null && Math.abs(rcv - l.carrierRcv) > 0.05) return "revised";
+    return l.origin ?? "new";
+  };
+  const columns = 8 + (d.dualCodes ? 1 : 0) + (compare ? 2 : 0);
+  const groupRow = (isNew: boolean) => {
+    const group = d.lines.filter((l) => (originOf(l) === "new") === isNew);
+    const sum = round2(group.reduce((s, l) => s + (lineRcv(l) ?? 0), 0));
+    const was = round2(group.reduce((s, l) => s + l.carrierRcv, 0));
+    const title = isNew ? "New items added by this estimate" : `Items on the original ${d.carrierName}`;
+    return `<tr class="group ${isNew ? "new" : "old"}"><td colspan="${columns}">${esc(title)} — ${group.length} line${
+      group.length === 1 ? "" : "s"
+    } · ${money(sum)}${isNew ? "" : ` (carrier allowed ${money(was)})`}</td></tr>`;
+  };
+  const badge = (l: ReportLine) => {
+    const origin = originOf(l);
+    if (origin === "new") return '<span class="src new">NEW</span> ';
+    const ref = l.carrierNums?.length ? ` · carrier line ${l.carrierNums.join(", ")}` : "";
+    const was = origin === "revised" && l.carrierQty ? `, was ${l.carrierQty}` : "";
+    return `<span class="src ${origin}">${origin.toUpperCase()}${esc(ref + was)}</span> `;
+  };
+
   const rows = d.lines
     .map((l, i) => {
+      const isNew = originOf(l) === "new";
+      const header = compare && (i === 0 || (originOf(d.lines[i - 1]) === "new") !== isNew) ? groupRow(isNew) : "";
       const rcv = lineRcv(l);
       // Required items are shaded; an estimated price shades the rest of the row its own colour.
       const shade = [l.tag && "req", l.highlight && "changed"].filter(Boolean).join(" ");
-      return `<tr${shade ? ` class="${shade}"` : ""}><td>${i + 1}</td><td class="code">${esc(l.code)}</td>${
+      return `${header}<tr${shade ? ` class="${shade}"` : ""}><td>${i + 1}</td><td class="code">${esc(l.code)}</td>${
         d.dualCodes ? `<td class="code">${esc(l.symbility || "—")}</td>` : ""
       }<td${l.tag ? ' class="reqd"' : ""}>${
-        l.tag ? `<b class="tag">${l.tag} —</b> ` : ""
-      }${esc(l.description)}</td><td class="r">${l.qty.toFixed(2)}</td><td>${esc(l.unit)}</td>
+        compare ? badge(l) : ""
+      }${l.tag ? `<b class="tag">${l.tag} —</b> ` : ""}${esc(l.description)}</td><td class="r">${l.qty.toFixed(2)}</td><td>${esc(l.unit)}</td>
 <td class="r">${l.price === null ? "TBD" : money(l.price)}</td><td class="r">${l.price === null ? "—" : money(l.tax)}</td>
 <td class="r">${rcv === null ? "TBD" : money(rcv)}</td>${
         compare
@@ -240,6 +271,11 @@ td { border: 1px solid #c9d4e3; padding: 4px 5px; vertical-align: top; }
 tr { break-inside: avoid; } .r { text-align: right; } th.r { text-align: right; }
 .lines td { font-size: 9px; } .code { font-family: monospace; white-space: nowrap; }
 .tag { color: #9a3412; }
+.src { display: inline-block; font-size: 8px; font-weight: 700; padding: 0 4px; border: 1px solid; border-radius: 3px; }
+.src.original { background: #fff; color: #475569; border-color: #94a3b8; } .src.revised { background: #dbeafe; color: #1e40af; border-color: #60a5fa; }
+.src.new { background: #166534; color: #fff; border-color: #166534; }
+tr.group { break-after: avoid; } tr.group td { font-weight: 700; font-size: 10px; }
+tr.group.old td { background: #e2e8f0; } tr.group.new td { background: #bbf7d0; }
 tr.req td { background: #ffedd5; } tr.changed td { background: #fdf6c3; } tr td.reqd { background: #fed7aa; } tr.missing td { background: #fde2e2; }
 tr.subtotal td { background: #def7e5; font-weight: 700; } tr.grand td { background: #10273f; color: #fff; font-weight: 700; }
 .info td:nth-child(odd) { background: #f1f4f9; font-weight: 700; width: 15%; }
@@ -262,6 +298,7 @@ ${measurementTable}
 ${heading(d.dualCodes ? "Line-item estimate (Xactimate & Symbility format)" : "Line-item estimate")}
 ${d.priceBasis ? `<div class="note">${esc(d.priceBasis)}</div>` : ""}
 ${d.lines.some((l) => l.tag) ? `<div class="note"><span class="key">Orange</span> items are required by building code (CODE) or the manufacturer's installation instructions (MFR).</div>` : ""}
+${compare ? '<p class="note">Each line is marked <span class="src original">ORIGINAL</span> (on the carrier\'s scope, unchanged), <span class="src revised">REVISED</span> (on the carrier\'s scope with a changed quantity or amount) or <span class="src new">NEW</span> (added by this estimate).</p>' : ""}
 ${lineTable}
 ${d.codeNotes.length ? `<div class="box"><b>${esc(d.codeHeading)}</b>${bullets(d.codeNotes)}</div>` : ""}
 ${

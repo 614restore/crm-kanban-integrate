@@ -140,7 +140,7 @@ export function buildScope(input: BuildInput): BuiltData {
   const warnings = [...(carrier?.warnings ?? [])];
   const inScope = (l: CarrierLine) => {
     const t = tradeOf(l.description);
-    return t === "general" || trades.includes(t);
+    return t === "general" || trades.includes(t) || /permit/i.test(l.description);
   };
   const open = new Set(carrier?.lines.filter(inScope) ?? []);
   const wanted: Wanted[] = [];
@@ -409,6 +409,15 @@ export function buildScope(input: BuildInput): BuiltData {
       qty: w.qty,
       unit: w.unit,
       carrierRcv: round2(hits.reduce((s, h) => s + h.rcv - h.op, 0)),
+      ...(!carrier
+        ? {}
+        : hit
+          ? {
+              origin: Math.abs(hits.reduce((s, h) => s + h.qty, 0) - w.qty) < 0.005 ? ("original" as const) : ("revised" as const),
+              carrierNums: hits.map((h) => h.num),
+              carrierQty: `${hits.reduce((s, h) => s + h.qty, 0).toFixed(2)} ${hit.unit}`,
+            }
+          : { origin: "new" as const }),
       ...(hit && hit.price > 0
         ? {
             price: hit.price,
@@ -422,8 +431,9 @@ export function buildScope(input: BuildInput): BuiltData {
   const allowedSiding = carrier?.lines.filter((l) => l.unit === "SF" && /siding/i.test(l.description)).map((l) => l.qty) ?? [];
   const fullSiding = trades.includes("siding") && Math.max(0, ...allowedSiding) < input.wallAreaSqft / 2;
 
-  // Whatever else is on the carrier's scope stays as they wrote it.
-  for (const l of open) {
+  // Whatever else is on the carrier's scope stays as they wrote it, including other trades: a supplement
+  // has to carry everything already on the original.
+  for (const l of (carrier?.lines ?? []).filter((l) => open.has(l) || !inScope(l))) {
     carrierOp += l.op;
     const dropped = fullSiding && /siding labor minimum/i.test(l.description);
     const permit = /building permit/i.test(l.description);
@@ -440,17 +450,18 @@ export function buildScope(input: BuildInput): BuiltData {
       tax: dropped ? 0 : l.tax,
       priceFrom: l.price ? "carrier" : "none",
       carrierRcv: round2(l.rcv - l.op),
+      origin: dropped ? "revised" : "original",
+      carrierNums: [l.num],
+      carrierQty: `${l.qty.toFixed(2)} ${l.unit}`,
     });
   }
-
-  const excluded = carrier?.lines.filter((l) => !inScope(l)) ?? [];
-  const notes: string[] = [];
-  if (excluded.length) {
-    const sum = round2(excluded.reduce((s, l) => s + l.rcv, 0));
-    notes.push(
-      `Not part of this scope and not compared: ${excluded.length} carrier line(s) totalling $${sum.toFixed(2)}.`
-    );
+  // On a supplement the original items come first, in the carrier's order, then the new ones.
+  if (carrier) {
+    const place = (l: BuiltLine) => (l.carrierNums ? Math.min(...l.carrierNums) : Number.MAX_SAFE_INTEGER);
+    lines.sort((a, b) => place(a) - place(b));
   }
+
+  const notes: string[] = [];
   if (!ohio)
     warnings.push("Building-code citations are only built in for Ohio, so this estimate has none.");
 
