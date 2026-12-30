@@ -26,7 +26,13 @@ import {
   type Trade,
   type WallDetails,
 } from "@/lib/scopeBuilder/build";
-import { computeTotals, renderReportHtml, reportPdf, type ReportVisit } from "@/lib/scopeBuilder/report";
+import {
+  bySection,
+  computeTotals,
+  renderReportHtml,
+  reportPdf,
+  type ReportVisit,
+} from "@/lib/scopeBuilder/report";
 
 interface Props {
   companyId: string;
@@ -545,11 +551,9 @@ export default function ScopeBuilderDialog({
       profitPct: profit,
       dualCodes,
       deductible,
-      lines: built.lines
-        .filter((l) => l.description.trim())
-        .map((l) =>
-          priceNote && (l.priceFrom === "online" || l.priceFrom === "ai") ? { ...l, highlight: true } : l
-        ),
+      lines: bySection(built.lines.filter((l) => l.description.trim())).map((l) =>
+        priceNote && (l.priceFrom === "online" || l.priceFrom === "ai") ? { ...l, highlight: true } : l
+      ),
       visits: visits.filter((v) => v.finding.trim() || v.photos.length),
     };
 

@@ -2569,3 +2569,20 @@ export const buildEagleViewSolarLineItems = (
     };
   });
 };
+
+/** An EagleView roof report in the shape the Roofr reader gives. */
+export const toMultiStructure = (report: RoofrParsedReport) => ({
+  combinedMeasurements: toQuoteMeasurements(report),
+  hasMultipleStructures: report.structures.length > 1,
+  structures: (report.structures.length > 1 ? report.structures : []).map((s) => ({
+    structureName: `Structure #${s.structureNumber}`,
+    structureIndex: s.structureNumber,
+    measurements: toQuoteMeasurements({
+      ...report,
+      reportSummary: s,
+      totalRoofAreaSqft: s.totalRoofAreaSqft,
+      totalRoofFacets: s.totalRoofFacets,
+      predominantPitch: s.predominantPitch,
+    }),
+  })),
+});

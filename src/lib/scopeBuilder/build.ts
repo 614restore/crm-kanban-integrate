@@ -4,7 +4,7 @@
  * person has entered before; anything else stays blank.
  */
 import type { CarrierLine, CarrierScope } from "./carrier";
-import { round2, type ReportData, type ReportLine } from "./report";
+import { bySection, round2, type ReportData, type ReportLine } from "./report";
 
 export type Trade = "roof" | "siding" | "gutters" | "interior";
 
@@ -419,6 +419,9 @@ export function buildScope(input: BuildInput): BuiltData {
     carrierOp += hits.reduce((s, h) => s + h.op, 0);
     lines.push({
       key: w.key,
+      section: w.key.startsWith("permit:")
+        ? "General conditions"
+        : { roof: "Roofing", siding: "Siding", gutters: "Gutters", interior: "Interior" }[w.trade],
       code: w.code,
       symbility: SYMBILITY[w.key.split(":")[0]],
       description: w.description,
@@ -639,7 +642,7 @@ export function buildScope(input: BuildInput): BuiltData {
       : "Items marked TBD are not included in any total.",
     measuredLabel: m?.source ?? input.walls?.source ?? "Measured",
     measurements,
-    lines,
+    lines: bySection(lines),
     overheadPct: input.overheadPct,
     profitPct: input.profitPct,
     codeHeading: `Code and installation basis (Residential Code of Ohio, OAC ${
