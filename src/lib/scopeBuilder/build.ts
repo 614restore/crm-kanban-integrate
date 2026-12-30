@@ -70,7 +70,23 @@ export interface BuiltLine extends ReportLine {
   source?: string;
 }
 
-export type BuiltData = Omit<ReportData, "lines"> & { lines: BuiltLine[]; warnings: string[] };
+export type BuiltData = Omit<ReportData, "lines"> & {
+  lines: BuiltLine[];
+  warnings: string[];
+  /** The carrier's sales tax rate (0.0725 for 7.25%); 0 when its lines show none. */
+  taxRate: number;
+};
+
+/** The rate the carrier charged, read from its taxed lines, to the nearest 0.01%. */
+export const carrierTaxRate = (lines: CarrierLine[]) => {
+  const taxed = lines.filter((l) => l.tax > 0 && l.price > 0);
+  const base = taxed.reduce((s, l) => s + l.qty * l.price, 0);
+  return base ? Math.round((taxed.reduce((s, l) => s + l.tax, 0) / base) * 10000) / 10000 : 0;
+};
+
+/** Sales tax on a line priced here. Permit fees are not taxed. */
+export const lineTax = (key: string, qty: number, price: number | null, rate: number) =>
+  price === null || key.startsWith("permit:") ? 0 : round2(qty * price * rate);
 
 // Symbility codes are taken from the company's own sample estimate. Items it does not list get none.
 const SYMBILITY: Record<string, string> = {
@@ -138,6 +154,7 @@ export function buildScope(input: BuildInput): BuiltData {
   const sidingWaste = input.sidingWastePct ?? 10;
   const withWaste = (qty: number) => (qty * (100 + sidingWaste)) / 100;
   const warnings = [...(carrier?.warnings ?? [])];
+  const taxRate = carrierTaxRate(carrier?.lines ?? []);
   const inScope = (l: CarrierLine) => {
     const t = tradeOf(l.description);
     return t === "general" || trades.includes(t) || /permit/i.test(l.description);
@@ -386,7 +403,7 @@ export function buildScope(input: BuildInput): BuiltData {
     return s
       ? {
           price: s.price,
-          tax: round2(s.taxPerUnit * qty),
+          tax: taxRate ? lineTax(key, qty, s.price, taxRate) : round2(s.taxPerUnit * qty),
           priceFrom: s.source ? ("online" as const) : s.ai ? ("ai" as const) : ("saved" as const),
           source: s.source,
         }
@@ -462,6 +479,10 @@ export function buildScope(input: BuildInput): BuiltData {
   }
 
   const notes: string[] = [];
+  if (taxRate)
+    notes.push(
+      `Sales tax on items added or repriced here is ${+(taxRate * 100).toFixed(2)}%, matching the ${carrier!.carrierName} estimate. Permit fees are not taxed.`
+    );
   if (!ohio)
     warnings.push("Building-code citations are only built in for Ohio, so this estimate has none.");
 
@@ -649,5 +670,6 @@ export function buildScope(input: BuildInput): BuiltData {
     varianceNotes,
     notes,
     warnings,
+    taxRate,
   };
 }
