@@ -146,6 +146,8 @@ export default function MaterialOrdersView() {
   const [total, setTotal] = useState('0');
   const [notes, setNotes] = useState('');
   const [attachments, setAttachments] = useState<string[]>([]);
+  // Names of the files picked here, for their entries in Documents.
+  const pickedFiles = useRef<Record<string, { name: string; size: number; type: string }>>({});
   const [isUploading, setIsUploading] = useState(false);
   const fileInputRef = useRef<HTMLInputElement>(null);
   const [items, setItems] = useState<MaterialOrder['items']>([]);
@@ -361,6 +363,7 @@ export default function MaterialOrdersView() {
 
       if (editingOrder) {
         const updated = await db.updateMaterialOrder(editingOrder.id, orderData);
+        if (updated) await listFiles(selectedContactId || undefined);
         if (updated) {
           const appOrder: MaterialOrder = {
             id: updated.id,
@@ -401,6 +404,7 @@ export default function MaterialOrdersView() {
         }
       } else {
         const created = await db.createMaterialOrder(orderData);
+        if (created) await listFiles(selectedContactId || undefined);
         if (created) {
           const appOrder: MaterialOrder = {
             id: created.id,
@@ -470,6 +474,7 @@ export default function MaterialOrdersView() {
           toast.error(`Failed to upload ${file.name}: ${result.error}`);
         } else {
           newUrls.push(result.path || result.url);
+          pickedFiles.current[result.path || result.url] = { name: file.name, size: file.size, type: file.type };
           toast.success(`Uploaded ${file.name}`);
         }
       }
@@ -479,6 +484,22 @@ export default function MaterialOrdersView() {
     } finally {
       setIsUploading(false);
       if (fileInputRef.current) fileInputRef.current.value = '';
+    }
+  };
+
+  const listFiles = async (contactId: string | undefined) => {
+    if (!attachments.length || !profile?.company_id) return;
+    try {
+      await db.listOrderFiles({
+        companyId: profile.company_id,
+        contactId,
+        label: `Material order ${orderNumber}`,
+        paths: attachments,
+        picked: pickedFiles.current,
+      });
+    } catch (e) {
+      console.error(e);
+      toast.error('The order was saved, but its files were not added to Documents. Save it again to retry.');
     }
   };
 

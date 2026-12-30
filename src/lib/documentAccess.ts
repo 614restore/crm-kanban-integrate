@@ -73,7 +73,11 @@ export function buildStoredDocumentUrl(publicUrl: string, bucket: string, path: 
 }
 
 export async function resolveDocumentSignedUrl(storedUrl: string) {
-  const metadata = parseStoredMetadata(storedUrl) || parseBucketAndPathFromUrl(storedUrl);
+  // A bare storage path, as the main Documents page saves them.
+  const bare = /^(https?|data|blob):/i.test(storedUrl)
+    ? null
+    : { bucket: 'projectceo-documents', path: storedUrl.replace(/^\/+/, '') };
+  const metadata = parseStoredMetadata(storedUrl) || parseBucketAndPathFromUrl(storedUrl) || bare;
 
   if (!metadata?.path) {
     return {

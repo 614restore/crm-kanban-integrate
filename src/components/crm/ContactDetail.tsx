@@ -804,7 +804,7 @@ export default function ContactDetail() {
           const ok = await db.deleteDocument(doc.id);
           if (!ok) { toast.error('Failed to delete document'); return; }
           const stored = doc.url ? extractStorageInfo(doc.url) : null;
-          if (stored && !(await db.isScopeFile(stored.path)) && !(await deleteFile(stored.bucket, stored.path))) {
+          if (stored && !(await db.isFileInUse(stored.path)) && !(await deleteFile(stored.bucket, stored.path))) {
             console.warn('[ContactDetail] Document record deleted but storage file remained:', stored.path);
           }
           if (doc.type === 'measurement' && contact) {

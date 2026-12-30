@@ -105,6 +105,8 @@ export default function WorkOrdersView() {
   const [zip, setZip] = useState('');
   const [notes, setNotes] = useState('');
   const [attachments, setAttachments] = useState<string[]>([]);
+  // Names of the files picked here, for their entries in Documents.
+  const pickedFiles = useRef<Record<string, { name: string; size: number; type: string }>>({});
   const [isUploading, setIsUploading] = useState(false);
   const fileInputRef = useRef<HTMLInputElement>(null);
 
@@ -323,6 +325,7 @@ export default function WorkOrdersView() {
           20000,
           'Update work order'
         );
+        if (updated) await listFiles(selectedContactId);
         if (updated) {
           const appWorkOrder: WorkOrder = {
             id: updated.id,
@@ -368,6 +371,7 @@ export default function WorkOrdersView() {
           20000,
           'Create work order'
         );
+        if (created) await listFiles(selectedContactId);
         if (created) {
           const appWorkOrder: WorkOrder = {
             id: created.id,
@@ -592,6 +596,7 @@ export default function WorkOrdersView() {
           toast.error(`Failed to upload ${file.name}: ${result.error}`);
         } else {
           newUrls.push(result.path || result.url);
+          pickedFiles.current[result.path || result.url] = { name: file.name, size: file.size, type: file.type };
           toast.success(`Uploaded ${file.name}`);
         }
       }
@@ -601,6 +606,22 @@ export default function WorkOrdersView() {
     } finally {
       setIsUploading(false);
       if (fileInputRef.current) fileInputRef.current.value = '';
+    }
+  };
+
+  const listFiles = async (contactId: string | undefined) => {
+    if (!attachments.length || !profile?.company_id) return;
+    try {
+      await db.listOrderFiles({
+        companyId: profile.company_id,
+        contactId,
+        label: `Work order ${workOrderNumber}`,
+        paths: attachments,
+        picked: pickedFiles.current,
+      });
+    } catch (e) {
+      console.error(e);
+      toast.error('The order was saved, but its files were not added to Documents. Save it again to retry.');
     }
   };
 

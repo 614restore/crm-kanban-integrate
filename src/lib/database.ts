@@ -1,4 +1,5 @@
 // Database service layer for CRM data persistence
+import { buildStoredDocumentUrl } from './documentAccess';
 import { supabase, isDemoMode } from './supabase';
 import { markDeleted } from './recentlyDeleted';
 import { fetchAllPages } from './fetchAllPages';
@@ -1224,12 +1225,60 @@ class DatabaseService {
     return fromDbDocumentRow(data);
   }
 
-  /** Whether an uploaded insurance scope still reads this stored file, so it must not be removed with its listing. */
-  async isScopeFile(path: string): Promise<boolean> {
-    if (!path.includes('/insurance-scope/')) return false;
-    const { data, error } = await supabase.from('insurance_scopes').select('id').eq('file_path', path).limit(1);
+  /** Whether an insurance scope or a work order still uses this stored file, so it must not be removed with its listing. */
+  async isFileInUse(path: string): Promise<boolean> {
+    const query = path.includes('/insurance-scope/')
+      ? supabase.from('insurance_scopes').select('id').eq('file_path', path)
+      : supabase.from('work_orders').select('id').contains('attachments', JSON.stringify([path]));
+    const { data, error } = await query.limit(1);
     // When that can't be checked, keep the file.
     return !!error || !!data?.length;
+  }
+
+  /** Lists the files attached to a work or material order in Documents. Ones already listed follow the order's customer. */
+  async listOrderFiles(order: {
+    companyId: string;
+    contactId?: string;
+    /** For example "Work order WO-12". */
+    label: string;
+    paths: string[];
+    /** The names and sizes of files picked in this sitting, by path. */
+    picked: Record<string, { name: string; size: number; type: string }>;
+  }): Promise<void> {
+    for (const [i, path] of order.paths.entries()) {
+      // Older attachments were kept as whole addresses; they are listed as they are.
+      const url = /^(https?|data):/i.test(path)
+        ? path
+        : buildStoredDocumentUrl(
+            supabase.storage.from('projectceo-documents').getPublicUrl(path).data.publicUrl,
+            'projectceo-documents',
+            path
+          );
+      if (url.startsWith('data:')) continue;
+      const have = await supabase.from('documents').select('id, contact_id').eq('company_id', order.companyId).eq('url', url).limit(1);
+      if (have.error) throw have.error;
+      const listed = have.data?.[0];
+      if (listed) {
+        if (order.contactId && listed.contact_id !== order.contactId) {
+          const { error } = await supabase
+            .from('documents')
+            .update({ contact_id: order.contactId, customer_id: order.contactId })
+            .eq('id', listed.id);
+          if (error) throw error;
+        }
+        continue;
+      }
+      const file = order.picked[path];
+      const isImage = file ? file.type.startsWith('image/') : /\.(jpe?g|png|gif|webp|heic)$/i.test(path);
+      await this.createDocument({
+        company_id: order.companyId,
+        contact_id: order.contactId,
+        name: `${order.label} - ${file?.name ?? `file ${i + 1}.${path.split('.').pop()}`}`,
+        type: isImage ? 'photo' : 'document',
+        url,
+        ...(file ? { size: String(file.size) } : {}),
+      });
+    }
   }
 
   async deleteDocument(documentId: string): Promise<boolean> {

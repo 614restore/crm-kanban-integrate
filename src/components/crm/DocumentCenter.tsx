@@ -267,7 +267,7 @@ export default function DocumentCenter() {
           if (!ok) { toast.error('Failed to delete document'); return; }
           const stored = url ? extractStorageInfo(url) : null;
           // A scope's file stays: the customer's insurance panel still reads it.
-          if (stored && !(await db.isScopeFile(stored.path))) await deleteFile(stored.bucket, stored.path);
+          if (stored && !(await db.isFileInUse(stored.path))) await deleteFile(stored.bucket, stored.path);
           setUploadedDocuments((prev) => prev.filter((doc) => doc.id !== docId));
           const owner = state.contacts.find((c) => c.documents?.some((d) => d.id === docId));
           if (owner) {
