@@ -970,9 +970,17 @@ export default function ContactDetail() {
     }
   };
 
+  // The Roofr reader does not know EagleView's layout, so those are read by the other one. Null for anything else.
+  const readEagleView = async (url: string, name: string) => {
+    const { parseRoofrPdfReport } = await import('@/lib/roofrReport');
+    const file = new File([await (await fetch(url)).blob()], name, { type: 'application/pdf' });
+    const report = await parseRoofrPdfReport(file).catch(() => null);
+    return report?.source === 'eagleview' && report.totalRoofAreaSqft > 0 ? report : null;
+  };
+
   const handleLoadRoofrMeasurements = async (doc: Document) => {
     const isPdf = doc.name?.toLowerCase().endsWith('.pdf') || doc.url?.toLowerCase().includes('.pdf');
-    if (!isPdf) { toast.error('Only PDF files can be read as Roofr reports'); return; }
+    if (!isPdf) { toast.error('Only PDF files can be read as measurement reports'); return; }
 
     toast.info(`Parsing ${doc.name}…`);
     let url = doc.url;
@@ -983,7 +991,25 @@ export default function ContactDetail() {
         url = signedUrl;
       }
       const { parseRoofrPDFFromUrl } = await import('@/lib/roofrParser');
-      const result = await parseRoofrPDFFromUrl(url);
+      const { toQuoteMeasurements } = await import('@/lib/roofrReport');
+      const eagleView = await readEagleView(url, doc.name);
+      const result = eagleView
+        ? {
+            combinedMeasurements: toQuoteMeasurements(eagleView),
+            hasMultipleStructures: eagleView.structures.length > 1,
+            structures: (eagleView.structures.length > 1 ? eagleView.structures : []).map((s) => ({
+              structureName: `Structure #${s.structureNumber}`,
+              structureIndex: s.structureNumber,
+              measurements: toQuoteMeasurements({
+                ...eagleView,
+                reportSummary: s,
+                totalRoofAreaSqft: s.totalRoofAreaSqft,
+                totalRoofFacets: s.totalRoofFacets,
+                predominantPitch: s.predominantPitch,
+              }),
+            })),
+          }
+        : await parseRoofrPDFFromUrl(url);
 
       const order = {
         reportId: `UPLOADED-${Date.now()}`,
@@ -1022,11 +1048,8 @@ export default function ContactDetail() {
       }
       const { parseRoofrPDFFromUrl } = await import('@/lib/roofrParser');
       const { generateEstimateFromMeasurements } = await import('@/lib/roofrEstimateGenerator');
-      // The Roofr reader below does not know EagleView's layout, so those are read by the other one.
-      const { parseRoofrPdfReport, toQuoteMeasurements } = await import('@/lib/roofrReport');
-      const file = new File([await (await fetch(url)).blob()], doc.name, { type: 'application/pdf' });
-      const report = await parseRoofrPdfReport(file).catch(() => null);
-      const eagleView = report?.source === 'eagleview' && report.totalRoofAreaSqft > 0 ? report : null;
+      const { toQuoteMeasurements } = await import('@/lib/roofrReport');
+      const eagleView = await readEagleView(url, doc.name);
       const measurements = eagleView
         ? toQuoteMeasurements(eagleView)
         : (await parseRoofrPDFFromUrl(url)).combinedMeasurements;
@@ -3454,7 +3477,7 @@ export default function ContactDetail() {
                     <button onClick={() => handleViewDoc(doc)} className="p-2 hover:bg-gray-100 rounded-lg transition-colors" title="View"><Eye size={18} className="text-gray-500" /></button>
                     <button onClick={() => handleDownloadDoc(doc)} className="p-2 hover:bg-gray-100 rounded-lg transition-colors" title="Download"><Download size={18} className="text-gray-500" /></button>
                     {(doc.name?.toLowerCase().endsWith('.pdf') || doc.url?.toLowerCase().includes('.pdf')) && (
-                      <button onClick={() => handleLoadRoofrMeasurements(doc)} className="p-2 hover:bg-blue-100 rounded-lg transition-colors" title="Load Roofr measurements"><Zap size={18} className="text-blue-500" /></button>
+                      <button onClick={() => handleLoadRoofrMeasurements(doc)} className="p-2 hover:bg-blue-100 rounded-lg transition-colors" title="Load measurements"><Zap size={18} className="text-blue-500" /></button>
                     )}
                     <button onClick={() => openMoveDocument(doc)} className="p-2 hover:bg-gray-100 rounded-lg transition-colors" title="Move to another customer"><FolderInput size={18} className="text-gray-500" /></button>
                     <button onClick={() => handleDeleteDocument(doc)} className="p-2 hover:bg-red-100 rounded-lg transition-colors" title="Delete"><Trash2 size={18} className="text-red-500" /></button>
