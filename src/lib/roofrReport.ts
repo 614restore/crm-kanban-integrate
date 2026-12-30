@@ -455,6 +455,9 @@ export interface EagleViewWallsReport {
   // ── Corner counts (0 = not found) ────────────────────────────────────────
   insideCornerCount: number;
   outsideCornerCount: number;
+  /** Measured corner lf, for reports that give length instead of a split count. */
+  insideCornerFt?: number;
+  outsideCornerFt?: number;
   // ── Wall height (0 = not found, derived from area/perimeter if possible) ──
   wallHeightFt: number;
   /** Who measured it, when not EagleView; used in line descriptions. */
@@ -462,12 +465,14 @@ export interface EagleViewWallsReport {
 }
 
 /**
- * AerialReports "Wall Standard Report". Areas are gross (no window or door deductions) and corners are
- * not split into inside and outside, so the count is carried as outside corners.
+ * AerialReports "Wall Standard Report". Areas are gross (no window or door deductions). Corners are split
+ * into inside and outside by length; the corner count is a total, used only if the lengths are missing.
  */
 const parseAerialWalls = (text: string): EagleViewWallsReport => {
   const area = extractNum(text, [/Total\s+Wall\s+Area\s+([\d,.]+)\s*SF/i]);
   if (area === 0) throw new Error('Could not read the wall area from this AerialReports wall report.');
+  const insideCornerFt = extractNum(text, [/Inside\s+corners\s*:\s*([\d,.]+)\s*LF/i]);
+  const outsideCornerFt = extractNum(text, [/Outside\s+corners\s*:\s*([\d,.]+)\s*LF/i]);
   return {
     vendor: 'AerialReports',
     address: extractStr(text, [/(\d+\s[^,📍]{3,60},\s*[A-Za-z .'-]{2,40},\s*[A-Z]{2}\s+\d{5})/u])
@@ -485,7 +490,9 @@ const parseAerialWalls = (text: string): EagleViewWallsReport => {
     windowCount: 0,
     doorCount: 0,
     insideCornerCount: 0,
-    outsideCornerCount: extractNum(text, [/Corner\s+Count\s+(\d+)/i]),
+    outsideCornerCount: outsideCornerFt ? 0 : extractNum(text, [/Corner\s+Count\s+(\d+)/i]),
+    insideCornerFt,
+    outsideCornerFt,
     wallHeightFt: 0,
   };
 };
@@ -703,6 +710,10 @@ export const buildEagleViewWallsLineItems = (
   const estimated = (formula: string) =>
     `⚠ Estimated (${formula} — ${report.vendor ?? 'EV'} report did not include this value; verify on site).`;
 
+  // A measured length replaces the count × wall height estimate.
+  const cornerByLength = (ft: number | undefined, side: 'inside' | 'outside') =>
+    ft ? { quantity: Math.round(ft), description: `${measured(`${side} corner length`)} ${Math.round(ft)} lf ${side} corner material.` } : null;
+
   type SidingItem = { aliases: string[]; quantity: number; unit: string; description: string };
   const items: SidingItem[] = [
     // 1. Siding Removal — always area-based (pre-waste)
@@ -754,6 +765,7 @@ export const buildEagleViewWallsLineItems = (
       description: insideCornerMeasured
         ? `${measured('inside corner count')} ${report.insideCornerCount} corners × ${wallHeightFt.toFixed(0)} ft wall height = ${Math.round(report.insideCornerCount * wallHeightFt)} lf inside corner material.`
         : estimated(`~${Math.max(2, Math.ceil(sidingSquares * 0.35))} corners × ${wallHeightFt.toFixed(0)} ft = ${Math.round(Math.max(2, Math.ceil(sidingSquares * 0.35)) * wallHeightFt)} lf; replace with actual corner count`),
+      ...cornerByLength(report.insideCornerFt, 'inside'),
     },
     // 7. Outside corners — count × wall height → total lf (priced per lf)
     {
@@ -765,6 +777,7 @@ export const buildEagleViewWallsLineItems = (
       description: outsideCornerMeasured
         ? `${measured('outside corner count')} ${report.outsideCornerCount} corners × ${wallHeightFt.toFixed(0)} ft wall height = ${Math.round(report.outsideCornerCount * wallHeightFt)} lf outside corner material.`
         : estimated(`~${Math.max(2, Math.ceil(sidingSquares * 0.5))} corners × ${wallHeightFt.toFixed(0)} ft = ${Math.round(Math.max(2, Math.ceil(sidingSquares * 0.5)) * wallHeightFt)} lf; replace with actual corner count`),
+      ...cornerByLength(report.outsideCornerFt, 'outside'),
     },
     // 8. Window & door trim — opening perimeter only (no roofline)
     {

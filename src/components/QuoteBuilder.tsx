@@ -2119,6 +2119,11 @@ const QuoteBuilder: React.FC<QuoteBuilderProps> = ({
       const source = parsed.source === 'eagleview' ? 'EagleView' : 'Roofr';
       toast.success(`${source} report imported.`);
     } catch (error: any) {
+      // A wall report has no roof measurements: read it as siding instead.
+      if (await parseEagleViewWallsReportFromFile(file).then(() => true, () => false)) {
+        await handleWallsFile(file);
+        return;
+      }
       console.error('Measurement report parse failed:', error);
       toast.error(error?.message || 'Failed to parse measurement report.');
     } finally {
@@ -3183,7 +3188,7 @@ const QuoteBuilder: React.FC<QuoteBuilderProps> = ({
         }
       } catch { /* non-fatal */ }
       const sidingSq = (parsed.totalSidingAreaSqft / 100).toFixed(1);
-      toast.success(`EagleView Walls imported — ${sidingSq} sq of siding detected.`);
+      toast.success(`${parsed.vendor ?? 'EagleView'} wall report imported — ${sidingSq} sq of siding detected.`);
     } catch (error: any) {
       console.error('Walls report parse failed:', error);
       toast.error(error?.message || 'Failed to parse EagleView Walls report.');
@@ -5841,7 +5846,7 @@ const QuoteBuilder: React.FC<QuoteBuilderProps> = ({
                   <div className="min-w-0">
                     <p className={`text-sm font-semibold ${wallsReport ? 'text-purple-800' : 'text-indigo-800'}`}>
                       {wallsReport
-                        ? `EagleView Walls: ${wallsReport.address || wallsFileName}`
+                        ? `${wallsReport.vendor ?? 'EagleView'} Walls: ${wallsReport.address || wallsFileName}`
                         : 'Import Siding Measurements (EagleView Walls)'}
                     </p>
                     <p className={`text-xs mt-0.5 ${wallsReport ? 'text-purple-600' : 'text-indigo-500'}`}>
