@@ -115,6 +115,14 @@ type FoundPrices = { index: number; price: number; url: string }[];
 
 const field = "w-full rounded-lg border border-gray-300 px-2 py-1.5 text-sm";
 
+/** Groq counts by the minute and says how long until there is room again. Null when waiting will not help soon. */
+const retryAfter = (message: string): number | null => {
+  const m = message.match(/try again in (?:(\d+)m(?!s))?([\d.]+)(ms|s)/i);
+  if (!m) return null;
+  const seconds = Number(m[1] ?? 0) * 60 + Number(m[2]) / (m[3] === "ms" ? 1000 : 1);
+  return seconds <= 90 ? seconds : null;
+};
+
 export default function ScopeBuilderDialog({
   companyId,
   contactId,
@@ -136,6 +144,7 @@ export default function ScopeBuilderDialog({
   const [address, setAddress] = useState(customerAddress);
   const [claim, setClaim] = useState("");
   const [waste, setWaste] = useState(10);
+  const [sidingWaste, setSidingWaste] = useState(10);
   const [overhang, setOverhang] = useState(12);
   const [overhead, setOverhead] = useState(0);
   const [profit, setProfit] = useState(0);
@@ -279,6 +288,7 @@ export default function ScopeBuilderDialog({
         walls: wallDetails,
         carrier,
         wastePct: waste,
+        sidingWastePct: sidingWaste,
         overhangIn: overhang,
         overheadPct: overhead,
         profitPct: profit,
@@ -346,8 +356,20 @@ export default function ScopeBuilderDialog({
     const size = mode === "search" ? 4 : 60;
     let count = 0;
     try {
-      for (let start = 0; start < wanted.length; start += size)
-        count += await askPrices(mode, wanted.slice(start, start + size), place);
+      for (let start = 0; start < wanted.length; start += size) {
+        const batch = wanted.slice(start, start + size);
+        for (let tries = 0; ; tries++) {
+          try {
+            count += await askPrices(mode, batch, place);
+            break;
+          } catch (e) {
+            const wait = tries < 5 && e instanceof Error ? retryAfter(e.message) : null;
+            if (wait === null) throw e;
+            toast.info(`The search plan's limit was reached. Carrying on in ${Math.ceil(wait + 1)} seconds.`);
+            await new Promise((resolve) => setTimeout(resolve, (wait + 1) * 1000));
+          }
+        }
+      }
       toast.success(`Priced ${count} of ${wanted.length} lines. Check them before sending.`);
     } catch (e) {
       console.error(e);
@@ -626,7 +648,8 @@ export default function ScopeBuilderDialog({
           </label>
         </div>
         <div className="mt-2 grid grid-cols-2 gap-2 sm:grid-cols-4">
-          {number("Shingle waste %", waste, setWaste)}
+          {trades.includes("roof") && number("Shingle waste %", waste, setWaste)}
+          {trades.includes("siding") && number("Siding waste %", sidingWaste, setSidingWaste)}
           {number("Eave overhang (inches)", overhang, setOverhang)}
           {number("Overhead %", overhead, setOverhead)}
           {number("Profit %", profit, setProfit)}

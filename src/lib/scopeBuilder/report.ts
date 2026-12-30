@@ -131,9 +131,11 @@ export function renderReportHtml(d: ReportData): string {
   const rows = d.lines
     .map((l, i) => {
       const rcv = lineRcv(l);
-      return `<tr${l.highlight ? ' class="changed"' : ''}><td>${i + 1}</td><td class="code">${esc(l.code)}</td>${
+      // Required items are shaded; an estimated price shades the rest of the row its own colour.
+      const shade = [l.tag && "req", l.highlight && "changed"].filter(Boolean).join(" ");
+      return `<tr${shade ? ` class="${shade}"` : ""}><td>${i + 1}</td><td class="code">${esc(l.code)}</td>${
         d.dualCodes ? `<td class="code">${esc(l.symbility || "—")}</td>` : ""
-      }<td>${
+      }<td${l.tag ? ' class="reqd"' : ""}>${
         l.tag ? `<b class="tag">${l.tag} —</b> ` : ""
       }${esc(l.description)}</td><td class="r">${l.qty.toFixed(2)}</td><td>${esc(l.unit)}</td>
 <td class="r">${l.price === null ? "TBD" : money(l.price)}</td><td class="r">${l.price === null ? "—" : money(l.tax)}</td>
@@ -238,12 +240,12 @@ td { border: 1px solid #c9d4e3; padding: 4px 5px; vertical-align: top; }
 tr { break-inside: avoid; } .r { text-align: right; } th.r { text-align: right; }
 .lines td { font-size: 9px; } .code { font-family: monospace; white-space: nowrap; }
 .tag { color: #9a3412; }
-tr.changed td { background: #fdf6c3; } tr.missing td { background: #fde2e2; }
+tr.req td { background: #ffedd5; } tr.changed td { background: #fdf6c3; } tr td.reqd { background: #fed7aa; } tr.missing td { background: #fde2e2; }
 tr.subtotal td { background: #def7e5; font-weight: 700; } tr.grand td { background: #10273f; color: #fff; font-weight: 700; }
 .info td:nth-child(odd) { background: #f1f4f9; font-weight: 700; width: 15%; }
 .box { border-left: 3px solid #10273f; background: #f7f9fc; padding: 8px 10px; break-inside: avoid; }
 ul { margin: 4px 0 0; padding-left: 16px; }
-.note { font-style: italic; color: #5b6b80; }
+.note { font-style: italic; color: #5b6b80; } .key { background: #fed7aa; padding: 0 4px; }
 .visit p { margin: 2px 0 6px; white-space: pre-wrap; }
 .photos { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 12px; }
 .photos img { width: calc(50% - 4px); height: 2.6in; object-fit: contain; border: 1px solid #c9d4e3; break-inside: avoid; }
@@ -259,6 +261,7 @@ ${heading(compare ? `Measurement basis & variance vs. ${d.carrierName}` : "Measu
 ${measurementTable}
 ${heading(d.dualCodes ? "Line-item estimate (Xactimate & Symbility format)" : "Line-item estimate")}
 ${d.priceBasis ? `<div class="note">${esc(d.priceBasis)}</div>` : ""}
+${d.lines.some((l) => l.tag) ? `<div class="note"><span class="key">Orange</span> items are required by building code (CODE) or the manufacturer's installation instructions (MFR).</div>` : ""}
 ${lineTable}
 ${d.codeNotes.length ? `<div class="box"><b>${esc(d.codeHeading)}</b>${bullets(d.codeNotes)}</div>` : ""}
 ${
