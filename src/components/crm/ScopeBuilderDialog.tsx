@@ -343,7 +343,11 @@ export default function ScopeBuilderDialog({
 
   const priceLines = async (mode: "benchmark" | "search", lines: BuiltLine[]) => {
     const wanted = lines.filter(
-      (l) => l.description.trim() && (l.price === null || (mode === "search" && l.priceFrom === "ai"))
+      (l) =>
+        l.description.trim() &&
+        (l.price === null || (mode === "search" && l.priceFrom === "ai")) &&
+        // A permit fee is set by the town, so the AI is never asked to guess it.
+        !(mode === "benchmark" && l.key.startsWith("permit:"))
     );
     if (!wanted.length) return;
     const place = townOf(address);
