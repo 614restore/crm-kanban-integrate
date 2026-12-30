@@ -14,9 +14,11 @@ interface RoofrIntegrationProps {
   onEstimateGenerated?: (lineItems: any[], measurements: RoofrMeasurements, multiStructureResult?: MultiStructureResult, file?: File) => void;
   /** Persists the raw PDF to the customer's documents before parsing. */
   onPdfSelected?: (file: File) => Promise<boolean>;
+  /** A wall report has no roof measurements; this opens it in the siding scope builder. */
+  onWallReport?: (file: File) => void;
 }
 
-export function RoofrIntegration({ contact, onEstimateGenerated, onPdfSelected }: RoofrIntegrationProps) {
+export function RoofrIntegration({ contact, onEstimateGenerated, onPdfSelected, onWallReport }: RoofrIntegrationProps) {
   const [isProcessing, setIsProcessing] = useState(false);
   const [measurements, setMeasurements] = useState<RoofrMeasurements | null>(null);
   const [multiStructureResult, setMultiStructureResult] = useState<MultiStructureResult | null>(null);
@@ -56,6 +58,25 @@ export function RoofrIntegration({ contact, onEstimateGenerated, onPdfSelected }
     toast.success(`Estimate generated: $${summary.totalCost.toLocaleString()}`);
   };
 
+  // The same readers as "Load measurements": EagleView, then Roofr, then a wall report.
+  const readReport = async (file: File, sourceFile?: File) => {
+    try {
+      const { parseRoofrPdfReport, toMultiStructure } = await import('@/lib/roofrReport');
+      const eagleView = await parseRoofrPdfReport(file).catch(() => null);
+      if (eagleView?.source === 'eagleview' && eagleView.totalRoofAreaSqft > 0) {
+        await processResult(toMultiStructure(eagleView), sourceFile);
+        return;
+      }
+      const { parseRoofrPDFWithStructures } = await import('@/lib/roofrParser');
+      await processResult(await parseRoofrPDFWithStructures(file), sourceFile);
+    } catch (error) {
+      const { parseEagleViewWallsReportFromFile } = await import('@/lib/roofrReport');
+      if (!onWallReport || !(await parseEagleViewWallsReportFromFile(file).then(() => true, () => false))) throw error;
+      onWallReport(file);
+      toast.success('Wall report: opened in Build Scope Estimate for siding.');
+    }
+  };
+
   const handleDocumentSelect = async (docId: string) => {
     const doc = contactPdfs.find(d => d.id === docId);
     if (!doc) return;
@@ -76,9 +97,9 @@ export function RoofrIntegration({ contact, onEstimateGenerated, onPdfSelected }
         if (!signed) throw new Error('Could not generate download URL for this document');
         url = signed;
       }
-      const { parseRoofrPDFFromUrl } = await import('@/lib/roofrParser');
-      const result = await parseRoofrPDFFromUrl(url);
-      await processResult(result);
+      const response = await fetch(url);
+      if (!response.ok) throw new Error(`Could not download the document (${response.status})`);
+      await readReport(new File([await response.blob()], doc.name, { type: 'application/pdf' }));
     } catch (error) {
       const msg = error instanceof Error ? `${error.name}: ${error.message}` : String(error);
       console.error('[RoofrImport] error:', msg);
@@ -101,7 +122,7 @@ export function RoofrIntegration({ contact, onEstimateGenerated, onPdfSelected }
     }
 
     setIsProcessing(true);
-    toast.info('Parsing Roofr measurement report...');
+    toast.info('Reading measurement report...');
     setMeasurements(null);
     setMultiStructureResult(null);
     setSelectedStructure(0);
@@ -114,9 +135,7 @@ export function RoofrIntegration({ contact, onEstimateGenerated, onPdfSelected }
     }
 
     try {
-      const { parseRoofrPDFWithStructures } = await import('@/lib/roofrParser');
-      const result = await parseRoofrPDFWithStructures(file);
-      await processResult(result, file);
+      await readReport(file, file);
     } catch (error) {
       const msg = error instanceof Error ? `${error.name}: ${error.message}` : String(error);
       console.error('[RoofrImport] error:', msg);

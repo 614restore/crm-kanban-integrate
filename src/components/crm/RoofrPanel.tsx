@@ -28,6 +28,7 @@ interface Props {
   contactName?: string;
   userId?: string;
   onDocumentSaved?: (doc: Document) => void;
+  onWallReport?: (file: File) => void;
 }
 
 type OrderStatus = 'pending' | 'processing' | 'completed' | 'failed';
@@ -87,7 +88,7 @@ function writeOrderToStorage(contactId: string, order: StoredOrder | null) {
 }
 
 export default function RoofrPanel({
-  address, city, state, zip, companyId, contactId, contactName, userId, onDocumentSaved,
+  address, city, state, zip, companyId, contactId, contactName, userId, onDocumentSaved, onWallReport,
 }: Props) {
   const [loading, setLoading] = useState(false);
   const [checkingStatus, setCheckingStatus] = useState(false);
@@ -467,6 +468,7 @@ export default function RoofrPanel({
             lastName: contactName?.split(' ').slice(1).join(' ') || '',
           } as any}
           onPdfSelected={handlePdfUploaded}
+          onWallReport={onWallReport}
           onEstimateGenerated={(lineItems, measurements, multiResult) => {
             persistOrder({
               savedToDocuments: true,
@@ -686,6 +688,7 @@ export default function RoofrPanel({
                 lastName: contactName?.split(' ').slice(1).join(' ') || '',
               } as any}
               onPdfSelected={handlePdfUploaded}
+              onWallReport={onWallReport}
               onEstimateGenerated={(lineItems, measurements, multiResult) => {
                 persistOrder({
                   savedToDocuments: true,

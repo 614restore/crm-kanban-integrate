@@ -991,25 +991,9 @@ export default function ContactDetail() {
         url = signedUrl;
       }
       const { parseRoofrPDFFromUrl } = await import('@/lib/roofrParser');
-      const { toQuoteMeasurements } = await import('@/lib/roofrReport');
+      const { toMultiStructure } = await import('@/lib/roofrReport');
       const eagleView = await readEagleView(url, doc.name);
-      const result = eagleView
-        ? {
-            combinedMeasurements: toQuoteMeasurements(eagleView),
-            hasMultipleStructures: eagleView.structures.length > 1,
-            structures: (eagleView.structures.length > 1 ? eagleView.structures : []).map((s) => ({
-              structureName: `Structure #${s.structureNumber}`,
-              structureIndex: s.structureNumber,
-              measurements: toQuoteMeasurements({
-                ...eagleView,
-                reportSummary: s,
-                totalRoofAreaSqft: s.totalRoofAreaSqft,
-                totalRoofFacets: s.totalRoofFacets,
-                predominantPitch: s.predominantPitch,
-              }),
-            })),
-          }
-        : await parseRoofrPDFFromUrl(url);
+      const result = eagleView ? toMultiStructure(eagleView) : await parseRoofrPDFFromUrl(url);
 
       const order = {
         reportId: `UPLOADED-${Date.now()}`,
@@ -3363,6 +3347,7 @@ export default function ContactDetail() {
                   contactName={getContactFullName(contact)}
                   userId={profile?.id}
                   onDocumentSaved={(doc) => setContactDocuments(prev => [doc, ...prev])}
+                  onWallReport={setWallReportFile}
                 />
               </div>
             )}

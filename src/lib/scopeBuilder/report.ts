@@ -25,6 +25,8 @@ export interface ReportLine {
   /** The carrier's line numbers and quantity for this item. */
   carrierNums?: number[];
   carrierQty?: string;
+  /** The trade it prints under; worked out from the description when not set. */
+  section?: string;
 }
 
 /** A dated field visit (brittle test, matching check) with its photos. */
@@ -75,6 +77,48 @@ export const round2 = (n: number) => Math.round((n + Number.EPSILON) * 100) / 10
 
 export const lineRcv = (l: ReportLine) =>
   l.price === null ? null : round2(l.qty * l.price + l.tax);
+
+const SECTION_ORDER = [
+  "Roofing",
+  "Gutters",
+  "Siding",
+  "Windows & doors",
+  "Fencing",
+  "Interior",
+  "Other items",
+  "Emergency services",
+  "General conditions",
+];
+// Tried in this order; the first that matches names the line's section.
+const SECTION_WORDS: [string, RegExp][] = [
+  ["Emergency services", /\btarp|board[- ]?up|emergency/i],
+  ["General conditions", /permit|debris|dumpster|haul|supervision|porta/i],
+  ["Fencing", /fenc/i],
+  ["Gutters", /gutter|downspout/i],
+  ["Windows & doors", /window|screen|glazing|\bdoor/i],
+  ["Siding", /siding|house ?wrap|j-channel|corner post|fascia|soffit|shutter/i],
+  [
+    "Interior",
+    /drywall|ceiling|carpet|baseboard|wallpaper|cabinet|interior|texture|seal\/prime|floor(?!\s*perimeter)|insulation|paint the walls/i,
+  ],
+  [
+    "Roofing",
+    /shingle|roof|felt|underlayment|ice & water|drip edge|ridge|starter course|flashing|turtle|pipe jack|exhaust cap|valley|skylight|cricket|chimney/i,
+  ],
+];
+
+export const sectionOf = (l: ReportLine) =>
+  l.section ?? SECTION_WORDS.find(([, words]) => words.test(l.description))?.[0] ?? "Other items";
+
+/** A scope with two or more trades prints in trade sections, the way a carrier's does. */
+const hasTradeSections = (lines: ReportLine[]) =>
+  new Set(lines.map(sectionOf).filter((s) => s !== "General conditions")).size > 1;
+
+/** Lines in the order they print. The screen uses it too, so line numbers in the notes match. */
+export const bySection = <T extends ReportLine>(lines: T[]): T[] =>
+  hasTradeSections(lines)
+    ? [...lines].sort((a, b) => SECTION_ORDER.indexOf(sectionOf(a)) - SECTION_ORDER.indexOf(sectionOf(b)))
+    : lines;
 
 export function computeTotals(d: ReportData) {
   const priced = d.lines.filter((l) => l.price !== null);
@@ -176,10 +220,50 @@ export function renderReportHtml(d: ReportData): string {
     return `<span class="src ${origin}">${origin.toUpperCase()}${esc(ref + was)}</span> `;
   };
 
-  const rows = d.lines
+  const totalRow = (
+    label: string,
+    tax: string,
+    scope: string,
+    carrier: string,
+    diff: string,
+    cls: string
+  ) =>
+    `<tr class="${cls}"><td colspan="${d.dualCodes ? 7 : 6}" class="r">${label}</td><td class="r">${tax}</td><td class="r">${scope}</td>${
+      compare ? `<td class="r">${carrier}</td><td class="r">${diff}</td>` : ""
+    }</tr>`;
+
+  const sectioned = hasTradeSections(d.lines);
+  const lines = bySection(d.lines);
+  const sectionHead = (name: string) => {
+    const group = lines.filter((l) => sectionOf(l) === name);
+    const added = group.filter((l) => originOf(l) === "new").length;
+    const counts = [
+      group.length - added ? `${group.length - added} on the original scope` : "",
+      added ? `${added} new` : "",
+    ].filter(Boolean);
+    return `<tr class="group trade"><td colspan="${columns}">${esc(name)}${compare ? ` — ${counts.join(", ")}` : ""}</td></tr>`;
+  };
+  const sectionTotal = (name: string) => {
+    const group = lines.filter((l) => sectionOf(l) === name);
+    const tax = round2(group.reduce((s, l) => s + (l.price === null ? 0 : l.tax), 0));
+    const rcv = round2(group.reduce((s, l) => s + (lineRcv(l) ?? 0), 0));
+    const was = round2(group.reduce((s, l) => s + l.carrierRcv, 0));
+    return totalRow(`Total: ${esc(name)}`, money(tax), money(rcv), money(was), signed(round2(rcv - was)), "section");
+  };
+
+  const rows = lines
     .map((l, i) => {
       const isNew = originOf(l) === "new";
-      const header = compare && (i === 0 || (originOf(d.lines[i - 1]) === "new") !== isNew) ? groupRow(isNew) : "";
+      const name = sectionOf(l);
+      const starts = i === 0 || sectionOf(lines[i - 1]) !== name;
+      const header = sectioned
+        ? starts
+          ? sectionHead(name)
+          : ""
+        : compare && (i === 0 || (originOf(lines[i - 1]) === "new") !== isNew)
+          ? groupRow(isNew)
+          : "";
+      const footer = sectioned && (i === lines.length - 1 || sectionOf(lines[i + 1]) !== name) ? sectionTotal(name) : "";
       const rcv = lineRcv(l);
       // Required items are shaded; an estimated price shades the rest of the row its own colour.
       const shade = [l.tag && "req", l.highlight && "changed"].filter(Boolean).join(" ");
@@ -193,21 +277,9 @@ export function renderReportHtml(d: ReportData): string {
         compare
           ? `<td class="r">${money(l.carrierRcv)}</td><td class="r">${rcv === null ? "TBD" : signed(round2(rcv - l.carrierRcv))}</td>`
           : ""
-      }</tr>`;
+      }</tr>${footer}`;
     })
     .join("");
-
-  const totalRow = (
-    label: string,
-    tax: string,
-    scope: string,
-    carrier: string,
-    diff: string,
-    cls: string
-  ) =>
-    `<tr class="${cls}"><td colspan="${d.dualCodes ? 7 : 6}" class="r">${label}</td><td class="r">${tax}</td><td class="r">${scope}</td>${
-      compare ? `<td class="r">${carrier}</td><td class="r">${diff}</td>` : ""
-    }</tr>`;
 
   const lineTable = `<table class="lines">
 <thead><tr><th>#</th>${d.dualCodes ? "<th>Xactimate</th><th>Symbility</th>" : "<th>Item</th>"}<th>Description</th><th class="r">Qty</th><th>Unit</th><th class="r">Unit price</th><th class="r">Tax</th><th class="r">${
@@ -285,6 +357,7 @@ ${deductibleRows}
   @bottom-left { content: "${footer}"; font: 8px Roboto, Helvetica, Arial, sans-serif; color: #7a8699; }
   @bottom-right { content: "Page " counter(page) " of " counter(pages); font: 8px Roboto, Helvetica, Arial, sans-serif; color: #7a8699; } }
 * { box-sizing: border-box; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+html { -webkit-text-size-adjust: 100%; text-size-adjust: 100%; }
 body { margin: 0; font: 10px/1.45 Roboto, Helvetica, Arial, sans-serif; color: #1c2b3f; }
 header { display: flex; justify-content: space-between; border-bottom: 2px solid #10273f; padding-bottom: 8px; }
 h1 { margin: 0; font-size: 20px; color: #10273f; } .sub { color: #5b6b80; }
@@ -296,11 +369,13 @@ td { border: 1px solid #c9d4e3; padding: 4px 5px; vertical-align: top; }
 tr { break-inside: avoid; } .r { text-align: right; } th.r { text-align: right; }
 .lines td { font-size: 9px; } .code { font-family: monospace; white-space: nowrap; }
 .tag { color: #9a3412; }
-.src { display: inline-block; font-size: 8px; font-weight: 700; padding: 0 4px; border: 1px solid; border-radius: 3px; }
+.src { display: inline-block; font-size: 8px; line-height: 10px; font-weight: 700; padding: 0 4px 3px; border: 1px solid; border-radius: 3px; }
+@media print { .src { padding: 1px 4px 2px; } }
 .src.original { background: #fff; color: #475569; border-color: #94a3b8; } .src.revised { background: #dbeafe; color: #1e40af; border-color: #60a5fa; }
 .src.new { background: #166534; color: #fff; border-color: #166534; }
 tr.group { break-after: avoid; } tr.group td { font-weight: 700; font-size: 10px; }
 tr.group.old td { background: #e2e8f0; } tr.group.new td { background: #bbf7d0; }
+tr.group.trade td { background: #cbd5e1; font-size: 11px; } tr.section td { background: #eef2f7; font-weight: 700; }
 tr.req td { background: #ffedd5; } tr.changed td { background: #fdf6c3; } tr td.reqd { background: #fed7aa; } tr.missing td { background: #fde2e2; }
 tr.subtotal td { background: #def7e5; font-weight: 700; } tr.grand td { background: #10273f; color: #fff; font-weight: 700; }
 .info td:nth-child(odd) { background: #f1f4f9; font-weight: 700; width: 15%; }
@@ -365,7 +440,7 @@ export async function reportPdf(html: string): Promise<Blob> {
     const height = body.scrollHeight;
     const blocks = Array.from(body.querySelectorAll("header, h2, tr, li, .box, .note, .visit p, img"), (el) => {
       const box = el.getBoundingClientRect();
-      return { top: box.top - top, bottom: box.bottom - top, heading: el.tagName === "H2" };
+      return { top: box.top - top, bottom: box.bottom - top, heading: el.matches("h2, tr.group") };
     });
     const canvas = await html2canvas(body, { scale: 2, windowWidth: width });
 
