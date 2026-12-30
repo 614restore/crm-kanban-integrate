@@ -2784,6 +2784,7 @@ export default function ContactDetail() {
               {effectiveCompanyId && (
                 <InsuranceScopePanel
                   contactId={contact.id}
+                  onDocumentSaved={(doc) => setContactDocuments((prev) => [doc, ...prev])}
                   companyId={effectiveCompanyId}
                   customerName={[contact.firstName, contact.lastName].filter(Boolean).join(' ')}
                   customerAddress={[contact.address, contact.city, [contact.state, contact.zip].filter(Boolean).join(' ')].filter(Boolean).join(', ')}
@@ -5457,6 +5458,8 @@ export default function ContactDetail() {
       {wallReportFile && contact && effectiveCompanyId && (
         <ScopeBuilderDialog
           companyId={effectiveCompanyId}
+          contactId={contact.id}
+          onDocumentSaved={(doc) => setContactDocuments((prev) => [doc, ...prev])}
           customerName={[contact.firstName, contact.lastName].filter(Boolean).join(' ')}
           customerAddress={[contact.address, contact.city, [contact.state, contact.zip].filter(Boolean).join(' ')].filter(Boolean).join(', ')}
           wallReport={wallReportFile}

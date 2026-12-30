@@ -3,7 +3,7 @@ import { FileText, Upload, Loader2, X, ChevronRight } from 'lucide-react';
 import { toast } from 'sonner';
 import { supabase } from '@/lib/supabase';
 import { useAuth } from '@/lib/authContext';
-import { formatCurrency } from '@/lib/crmData';
+import { formatCurrency, type Document } from '@/lib/crmData';
 import { compressForUpload } from '@/lib/imageUtils';
 import ScopeBuilderDialog from './ScopeBuilderDialog';
 
@@ -95,6 +95,8 @@ interface Props {
   currentProjectValue?: number | null;
   /** Called after a figure is applied, so the page can show the new Project Value. */
   onApplied: (amount: number) => void;
+  /** Called when the scope builder saves an estimate into the customer's documents. */
+  onDocumentSaved?: (doc: Document) => void;
 }
 
 const COLUMNS = 'id, file_name, status, extracted, total_rcv, error, applied_total, applied_label, created_at';
@@ -358,7 +360,7 @@ function ScopeBreakdown({ x }: { x: Extracted }) {
 
 type CoverageCols = Omit<CoverageRow, 'label' | 'name' | 'areas' | 'highlights'>;
 
-export default function InsuranceScopePanel({ contactId, companyId, customerName, customerAddress, currentProjectValue, onApplied }: Props) {
+export default function InsuranceScopePanel({ contactId, companyId, customerName, customerAddress, currentProjectValue, onApplied, onDocumentSaved }: Props) {
   const { profile } = useAuth();
   const [building, setBuilding] = useState(false);
   const fileRef = useRef<HTMLInputElement>(null);
@@ -549,6 +551,8 @@ export default function InsuranceScopePanel({ contactId, companyId, customerName
       {building && (
         <ScopeBuilderDialog
           companyId={companyId}
+          contactId={contactId}
+          onDocumentSaved={onDocumentSaved}
           customerName={customerName}
           customerAddress={customerAddress}
           onClose={() => setBuilding(false)}

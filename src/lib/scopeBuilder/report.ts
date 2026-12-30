@@ -270,3 +270,68 @@ ${visits ? `${heading("Site visits & field testing")}${visits}` : ""}
 ${d.notes.map((n) => `<p class="note">${esc(n)}</p>`).join("")}
 </body></html>`;
 }
+
+/** The same report as Print, as a PDF file to keep. Pages break between rows and boxes, never through them. */
+export async function reportPdf(html: string): Promise<Blob> {
+  const [{ default: html2canvas }, { jsPDF }] = await Promise.all([import("html2canvas"), import("jspdf")]);
+  // The printable area of a letter page in CSS pixels, so the text comes out the size it prints.
+  const width = 730;
+  const pageHeight = 950;
+  const frame = document.createElement("iframe");
+  frame.scrolling = "no";
+  frame.style.cssText = `position:fixed;left:0;top:0;width:${width}px;height:${pageHeight}px;border:0;opacity:0;pointer-events:none;z-index:-1;`;
+  try {
+    await new Promise((resolve) => {
+      frame.onload = resolve;
+      frame.srcdoc = html;
+      document.body.appendChild(frame);
+    });
+    const doc = frame.contentDocument!;
+    await Promise.all(Array.from(doc.images, (img) => img.decode().catch(() => undefined)));
+    const body = doc.body;
+    const top = body.getBoundingClientRect().top;
+    const height = body.scrollHeight;
+    const blocks = Array.from(body.querySelectorAll("header, h2, tr, li, .box, .note, .visit p, img"), (el) => {
+      const box = el.getBoundingClientRect();
+      return { top: box.top - top, bottom: box.bottom - top, heading: el.tagName === "H2" };
+    });
+    const canvas = await html2canvas(body, { scale: 2, windowWidth: width });
+
+    const pages: [number, number][] = [];
+    for (let start = 0; start < height - 1; ) {
+      let end = Math.min(height, start + pageHeight);
+      for (let moved = end < height; moved; ) {
+        // A heading left at the foot of a page goes over with what it heads.
+        const cut = blocks.find(
+          (b) => b.top > start && b.top < end && (b.bottom > end || (b.heading && b.bottom > end - 40))
+        );
+        moved = !!cut;
+        if (cut) end = cut.top;
+      }
+      pages.push([start, end]);
+      start = end;
+    }
+
+    const pdf = new jsPDF({ unit: "pt", format: "letter" });
+    const footer = html.match(/@bottom-left \{ content: "([^"]*)"/)?.[1] ?? "";
+    const scale = canvas.width / width;
+    pages.forEach(([from, to], i) => {
+      const slice = document.createElement("canvas");
+      slice.width = canvas.width;
+      slice.height = Math.round((to - from) * scale);
+      const paint = slice.getContext("2d")!;
+      paint.fillStyle = "#fff";
+      paint.fillRect(0, 0, slice.width, slice.height);
+      paint.drawImage(canvas, 0, -Math.round(from * scale));
+      if (i) pdf.addPage();
+      pdf.addImage(slice.toDataURL("image/jpeg", 0.92), "JPEG", 32.4, 36, 547.2, ((to - from) * 547.2) / width);
+      pdf.setFontSize(6.5);
+      pdf.setTextColor(122, 134, 153);
+      pdf.text(footer, 32.4, 766);
+      pdf.text(`Page ${i + 1} of ${pages.length}`, 579.6, 766, { align: "right" });
+    });
+    return pdf.output("blob");
+  } finally {
+    frame.remove();
+  }
+}

@@ -283,6 +283,16 @@ export function buildScope(input: BuildInput): BuiltData {
         match: /siding/i,
         not: /wrap/i,
       });
+      // The R&R quantity is the wall itself. Waste is installed material with nothing to remove, so it is its own line.
+      add({
+        key: "siding-waste",
+        trade: "siding",
+        code: "SDG",
+        description: "Siding, install: 10% waste",
+        tag: "",
+        qty: Math.round(input.wallAreaSqft * 1.1) - input.wallAreaSqft,
+        unit: "SF",
+      });
     } else {
       add({
         key: "siding-off",
@@ -390,20 +400,25 @@ export function buildScope(input: BuildInput): BuiltData {
         : priced(w.key, w.qty)),
     });
   }
+  // A whole-house replacement is well past a minimum charge: the line stays, at zero, so the report shows it coming off.
+  const allowedSiding = carrier?.lines.filter((l) => l.unit === "SF" && /siding/i.test(l.description)).map((l) => l.qty) ?? [];
+  const fullSiding = trades.includes("siding") && Math.max(0, ...allowedSiding) < input.wallAreaSqft / 2;
+
   // Whatever else is on the carrier's scope stays as they wrote it.
   for (const l of open) {
     carrierOp += l.op;
+    const dropped = fullSiding && /siding labor minimum/i.test(l.description);
     const [, code, symbility] = CARRIER_CODES.find(([re]) => re.test(l.description)) ?? [];
     lines.push({
       key: l.description.toLowerCase(),
       code: code ?? "—",
       symbility,
-      description: `${l.description} (per carrier)`,
+      description: `${l.description} (per carrier${dropped ? ", not charged on a full replacement" : ""})`,
       tag: "",
-      qty: l.qty,
+      qty: dropped ? 0 : l.qty,
       unit: l.unit,
       price: l.price || null,
-      tax: l.tax,
+      tax: dropped ? 0 : l.tax,
       priceFrom: l.price ? "carrier" : "none",
       carrierRcv: round2(l.rcv - l.op),
     });

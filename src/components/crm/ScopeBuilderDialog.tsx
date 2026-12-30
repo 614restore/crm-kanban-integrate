@@ -1,9 +1,13 @@
 import React, { useEffect, useState } from "react";
-import { X, Loader2, Printer, Plus } from "lucide-react";
+import { X, Loader2, Printer, Plus, Save } from "lucide-react";
 import { toast } from "sonner";
 import { supabase } from "@/lib/supabase";
 import { useAuth } from "@/lib/authContext";
-import { formatCurrency } from "@/lib/crmData";
+import { formatCurrency, type Document } from "@/lib/crmData";
+import { db } from "@/lib/database";
+import { buildStoredDocumentUrl } from "@/lib/documentAccess";
+import { formatFileSize } from "@/lib/storage";
+import { secureUpload } from "@/lib/storageUtils";
 import {
   parseEagleViewWallsReportFromFile,
   parseRoofrPdfReport,
@@ -19,10 +23,13 @@ import {
   type Trade,
   type WallDetails,
 } from "@/lib/scopeBuilder/build";
-import { computeTotals, renderReportHtml, type ReportVisit } from "@/lib/scopeBuilder/report";
+import { computeTotals, renderReportHtml, reportPdf, type ReportVisit } from "@/lib/scopeBuilder/report";
 
 interface Props {
   companyId: string;
+  /** Whose documents a saved estimate goes into. */
+  contactId: string;
+  onDocumentSaved?: (doc: Document) => void;
   customerName: string;
   customerAddress: string;
   /** A wall report to read on opening, for a siding scope. */
@@ -110,12 +117,15 @@ const field = "w-full rounded-lg border border-gray-300 px-2 py-1.5 text-sm";
 
 export default function ScopeBuilderDialog({
   companyId,
+  contactId,
+  onDocumentSaved,
   customerName,
   customerAddress,
   wallReport,
   onClose,
 }: Props) {
   const { profile } = useAuth();
+  const [saving, setSaving] = useState(false);
   const [carrier, setCarrier] = useState<CarrierScope | null>(null);
   const [report, setReport] = useState<RoofrParsedReport | null>(null);
   const [picked, setPicked] = useState<number[]>([]);
@@ -388,8 +398,9 @@ export default function ScopeBuilderDialog({
     }
   };
 
-  const print = () => {
-    if (!built) return;
+  /** The report as it stands, for printing or saving. */
+  const reportData = () => {
+    if (!built) return null;
     const data = {
       ...built,
       overheadPct: overhead,
@@ -431,6 +442,51 @@ export default function ScopeBuilderDialog({
         };
     });
     localStorage.setItem(storageKey(companyId), JSON.stringify(prices));
+    return data;
+  };
+
+  const save = async () => {
+    const data = reportData();
+    if (!data) return;
+    setSaving(true);
+    try {
+      const blob = await reportPdf(renderReportHtml(data));
+      // Dated to the minute, so each saved version is kept and can be told apart.
+      const when = new Date().toLocaleString("en-US", { dateStyle: "medium", timeStyle: "short" });
+      const name = `${data.title ?? "Full Roof Replacement Estimate"} - ${customerName} - ${when}.pdf`;
+      const upload = await secureUpload("documents", contactId, blob, `scope-${Date.now()}.pdf`, "application/pdf");
+      const created = await db.createDocument({
+        company_id: companyId,
+        contact_id: contactId,
+        name,
+        type: "estimate",
+        url: buildStoredDocumentUrl(upload.publicUrl, "documents", upload.path),
+        size: formatFileSize(blob.size),
+        uploaded_by: profile?.id,
+      });
+      if (!created) throw new Error("The file uploaded but its record was not saved");
+      onDocumentSaved?.({
+        id: created.id,
+        contactId,
+        name,
+        type: "estimate",
+        url: created.url,
+        uploadedAt: created.created_at,
+        uploadedBy: created.uploaded_by || "Team member",
+        size: created.size || formatFileSize(blob.size),
+        category: null,
+      });
+      toast.success("Saved to the customer's Documents");
+    } catch (error) {
+      toast.error(`Could not save the estimate: ${error instanceof Error ? error.message : String(error)}`);
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const print = () => {
+    const data = reportData();
+    if (!data) return;
 
     // Safari prints a tiny or off-screen iframe blank, so keep it page-sized and invisible.
     const frame = document.createElement("iframe");
@@ -786,13 +842,23 @@ export default function ScopeBuilderDialog({
                   <span className="text-amber-700"> · {totals.unpriced} line(s) not priced</span>
                 )}
               </p>
-              <button
-                onClick={print}
-                disabled={searching}
-                className="inline-flex items-center gap-2 rounded-lg bg-gray-900 px-4 py-2 text-sm font-medium text-white"
-              >
-                <Printer size={16} /> Print / Save PDF
-              </button>
+              <div className="flex flex-wrap gap-2">
+                <button
+                  onClick={save}
+                  disabled={searching || saving}
+                  className="inline-flex items-center gap-2 rounded-lg bg-blue-600 px-4 py-2 text-sm font-medium text-white disabled:opacity-50"
+                >
+                  {saving ? <Loader2 size={16} className="animate-spin" /> : <Save size={16} />}
+                  {saving ? "Saving…" : "Save"}
+                </button>
+                <button
+                  onClick={print}
+                  disabled={searching}
+                  className="inline-flex items-center gap-2 rounded-lg bg-gray-900 px-4 py-2 text-sm font-medium text-white"
+                >
+                  <Printer size={16} /> Print / Save PDF
+                </button>
+              </div>
             </div>
           </div>
         )}
