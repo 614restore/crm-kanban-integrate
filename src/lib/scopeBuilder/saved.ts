@@ -14,13 +14,13 @@ export interface SavedEstimate {
 export const ESTIMATE_SAVED = "scope-estimate-saved";
 
 /**
- * Approved: the newest estimate marked approved, otherwise the carrier's own total.
+ * Approved: the newest estimate marked approved, otherwise the uploaded scope's total.
  * Pending: what the newest estimate adds over that. `rows` is newest first.
  */
 export function summarizeEstimates(rows: SavedEstimate[], carrierRcv: number | null) {
   const latest = rows[0];
   const marked = rows.find((r) => r.status === "approved");
-  const carrier = latest?.carrier_total ?? carrierRcv;
+  const carrier = carrierRcv ?? latest?.carrier_total ?? null;
   const approved = marked ? Number(marked.total) : carrier === null ? null : Number(carrier);
   const pending =
     latest && latest.status === "pending"
