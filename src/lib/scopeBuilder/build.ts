@@ -89,7 +89,7 @@ export const lineTax = (key: string, qty: number, price: number | null, rate: nu
   price === null || key.startsWith("permit:") ? 0 : round2(qty * price * rate);
 
 // Symbility codes are taken from the company's own sample estimate. Items it does not list get none.
-const SYMBILITY: Record<string, string> = {
+export const SYMBILITY: Record<string, string> = {
   permit: "GEN-PRM-001",
   tearoff: "RFG-REM-LAM",
   shingles: "RFG-SHG-LAM",

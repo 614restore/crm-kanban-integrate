@@ -26,6 +26,7 @@ import {
   type Trade,
   type WallDetails,
 } from "@/lib/scopeBuilder/build";
+import { applyInstructions } from "@/lib/scopeBuilder/instructions";
 import {
   bySection,
   computeTotals,
@@ -173,6 +174,10 @@ export default function ScopeBuilderDialog({
   const [priceNote, setPriceNote] = useState(() => localStorage.getItem(noteKey) !== "off");
   const [visits, setVisits] = useState<ReportVisit[]>([]);
   const [built, setBuilt] = useState<BuiltData | null>(null);
+  // What the person wants added or changed, in their own words, and what the AI did about it.
+  const [notes, setNotes] = useState("");
+  const [applying, setApplying] = useState(false);
+  const [applied, setApplied] = useState<{ changes: string[]; cannot: string[] } | null>(null);
   const [company, setCompany] = useState<{ name?: string; phone?: string } | null>(null);
   useEffect(() => {
     void db.getCompany(companyId).then(setCompany).catch(console.error);
@@ -499,7 +504,34 @@ export default function ScopeBuilderDialog({
         remembered: loadPrices(companyId),
       });
     setBuilt(next);
-    void fillAiPrices(next.lines);
+    setApplied(null);
+    if (notes.trim()) void applyNotes(next);
+    else void fillAiPrices(next.lines);
+  };
+
+  const applyNotes = async (base: BuiltData) => {
+    setApplying(true);
+    let lines = base.lines;
+    try {
+      const result = await applyInstructions({
+        companyId,
+        customerId: contactId,
+        data: base,
+        instructions: notes,
+        wastePct: waste,
+        remembered: loadPrices(companyId),
+      });
+      lines = result.data.lines;
+      // Not if the estimate was cleared while the AI was working.
+      setBuilt((b) => b && result.data);
+      setApplied({ changes: result.changes, cannot: result.cannot });
+    } catch (e) {
+      console.error(e);
+      toast.error(e instanceof Error ? e.message : "Your notes could not be applied.");
+    } finally {
+      setApplying(false);
+    }
+    void fillAiPrices(lines);
   };
 
   const edit = (index: number, change: Partial<BuiltLine>) =>
@@ -1028,14 +1060,42 @@ export default function ScopeBuilderDialog({
             </div>
           </div>
         )}
+        <label className="mt-4 block text-sm font-medium text-gray-800">
+          Anything to add or change? Your AI applies it when you build.
+          <textarea
+            value={notes}
+            onChange={(e) => setNotes(e.target.value)}
+            rows={3}
+            placeholder="Example: Roof4 shingle is discontinued, so replace that whole roof instead of repairing it."
+            className="mt-1 w-full rounded-lg border border-gray-300 p-2 text-sm font-normal"
+          />
+        </label>
         <button
           onClick={askOrBuild}
-          disabled={reading || searching || loadingCarrier}
+          disabled={reading || searching || applying || loadingCarrier}
           className="mt-3 flex items-center gap-2 rounded-lg bg-blue-600 px-4 py-2 text-sm font-medium text-white hover:bg-blue-700 disabled:opacity-50"
         >
           {(reading || loadingCarrier) && <Loader2 size={16} className="animate-spin" />}
           {built ? "Rebuild" : "Build line items"}
         </button>
+
+        {applying && (
+          <p className="mt-2 flex items-center gap-2 text-sm text-gray-600">
+            <Loader2 size={16} className="animate-spin" /> Applying your notes. This can take a minute.
+          </p>
+        )}
+        {built && applied && (
+          <div className="mt-3 rounded-lg border border-blue-200 bg-blue-50 p-3 text-sm text-gray-800">
+            <p className="font-medium">
+              {applied.changes.length ? "Changed from your notes. Check each line." : "Your notes changed nothing."}
+            </p>
+            {[...applied.changes, ...applied.cannot.map((c) => `Not done: ${c}`)].map((c, i) => (
+              <p key={i} className="mt-1">
+                {c}
+              </p>
+            ))}
+          </div>
+        )}
 
         {built && totals && (
           <div className="mt-4">
@@ -1162,7 +1222,7 @@ export default function ScopeBuilderDialog({
             {built.lines.some((l) => l.price === null || l.priceFrom === "ai") && (
               <button
                 onClick={() => void priceLines("search", built.lines)}
-                disabled={searching}
+                disabled={searching || applying}
                 className="ml-4 mt-2 inline-flex items-center gap-1 text-sm font-medium text-blue-700 disabled:opacity-50"
               >
                 {searching && <Loader2 size={14} className="animate-spin" />}
@@ -1180,7 +1240,7 @@ export default function ScopeBuilderDialog({
               <div className="flex flex-wrap gap-2">
                 <button
                   onClick={save}
-                  disabled={searching || saving}
+                  disabled={searching || saving || applying}
                   className="inline-flex items-center gap-2 rounded-lg bg-blue-600 px-4 py-2 text-sm font-medium text-white disabled:opacity-50"
                 >
                   {saving ? <Loader2 size={16} className="animate-spin" /> : <Save size={16} />}
@@ -1188,7 +1248,7 @@ export default function ScopeBuilderDialog({
                 </button>
                 <button
                   onClick={print}
-                  disabled={searching}
+                  disabled={searching || applying}
                   className="inline-flex items-center gap-2 rounded-lg bg-gray-900 px-4 py-2 text-sm font-medium text-white"
                 >
                   <Printer size={16} /> Print / Save PDF
