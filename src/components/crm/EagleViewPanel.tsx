@@ -181,7 +181,7 @@ export default function EagleViewPanel({
         statusMessage: 'Demo mode — using sample data because no live EagleView connection is active.',
       };
       persistOrder(demoOrder);
-      toast.info('EagleView is in demo mode. A sample order has been created.');
+      toast.error('NO REPORT WAS ORDERED. EagleView did not accept the order, so this is a demo.', { duration: 20000 });
     } finally {
       setLoading(false);
     }
@@ -372,6 +372,15 @@ export default function EagleViewPanel({
       {/* Existing order status or new order form */}
       {order ? (
         <div className="space-y-4">
+          {order.orderId.startsWith('DEMO-') && (
+            <div role="alert" className="rounded-xl border-4 border-red-600 bg-red-50 p-5 text-center">
+              <AlertTriangle className="mx-auto mb-2 h-12 w-12 text-red-600" />
+              <p className="text-2xl font-extrabold text-red-700">DEMO ONLY — NO REPORT WAS ORDERED</p>
+              <p className="mt-2 text-base font-medium text-red-700">
+                EagleView did not accept this order. Anything shown or saved for this order is sample data.
+              </p>
+            </div>
+          )}
           {/* Order card */}
           <div className="border border-gray-200 rounded-xl p-4 bg-gray-50">
             <div className="flex items-start justify-between gap-3 mb-3">
