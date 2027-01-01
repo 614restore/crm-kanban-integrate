@@ -51,6 +51,9 @@ const WorkOrderPanel: React.FC<Props> = ({
     const [makeProject, setMakeProject] = useState(true);
     const [leftOff, setLeftOff] = useState<string[]>([]);
     const [quoteTotals, setQuoteTotals] = useState<any>(null);
+    const [removed, setRemoved] = useState<string[]>([]);
+    const [added, setAdded] = useState<any[]>([]);
+    const [newLine, setNewLine] = useState({ item_name: '', quantity: '1', unit: 'EA' });
     const [structures, setStructures] = useState<RoofrStructureSummary[]>([]);
     const [selectedStructureIdx, setSelectedStructureIdx] = useState<number | null>(null); // null = all
 
@@ -122,6 +125,19 @@ const WorkOrderPanel: React.FC<Props> = ({
 
     const selectedStructure = selectedStructureIdx !== null ? structures[selectedStructureIdx] : null;
 
+    // What goes on the documents: the source's lines, less those removed, plus those added.
+    const jobItems = [...visibleItems.filter((item) => !isDividerItem(item)), ...added].filter(
+        (item) => !removed.includes(String(item.id)),
+    );
+
+    const addLine = () => {
+        const item_name = newLine.item_name.trim();
+        const quantity = Number(newLine.quantity);
+        if (!item_name || !(quantity > 0)) return toast.error('Give the line a description and a quantity.');
+        setAdded((items) => [...items, { id: `added-${Date.now()}`, item_name, quantity, unit: newLine.unit.trim() }]);
+        setNewLine({ item_name: '', quantity: '1', unit: 'EA' });
+    };
+
     const buildPDF = () => {
         const doc = new jsPDF({ orientation: 'portrait', unit: 'mm', format: 'letter' });
         foldDocumentText(doc);
@@ -186,7 +202,7 @@ const WorkOrderPanel: React.FC<Props> = ({
         autoTable(doc, {
             startY: y + 4,
             head: [['#', 'Item / Material', 'Category', 'Qty', 'Unit', 'Done']],
-            body: visibleItems.filter(item => !isDividerItem(item)).map((item, i) => [
+            body: jobItems.map((item, i) => [
                 (i + 1).toString(),
                 item.item_name + (item.description ? `\n${item.description}` : ''),
                 item.category || '',
@@ -248,8 +264,8 @@ const WorkOrderPanel: React.FC<Props> = ({
         buildPDF().save(`WorkOrder-${workOrderNumber}-${customerName.replace(/\s+/g, '-')}.pdf`);
     };
 
-    const materialItems = visibleItems.filter(
-        (item) => !isDividerItem(item) && !item.is_labor && item.quantity !== 0 && isMaterial(item.item_name || ''),
+    const materialItems = jobItems.filter(
+        (item) => !item.is_labor && item.quantity !== 0 && isMaterial(item.item_name || ''),
     );
     const orderItems = materialItems.filter((item) => !leftOff.includes(String(item.id)));
 
@@ -291,7 +307,7 @@ const WorkOrderPanel: React.FC<Props> = ({
             name,
             value: jobTotal(),
             estimated_budget: jobTotal(),
-            description: visibleItems.filter((i) => !isDividerItem(i)).map((i) => `${i.quantity ?? 1} ${i.unit || ''}  ${i.item_name}`).join('\n'),
+            description: jobItems.map((i) => `${i.quantity ?? 1} ${i.unit || ''}  ${i.item_name}`).join('\n'),
             // The chosen estimate now sets these, not the claim totals.
             auto_from_scope: false,
         };
@@ -349,6 +365,7 @@ const WorkOrderPanel: React.FC<Props> = ({
     };
 
     const saveWorkOrder = async () => {
+        if (!jobItems.length) return toast.error('Keep or add at least one line item.');
         setSaving(true);
         try {
             const projectId = makeProject && customerId ? await saveProject() : null;
@@ -364,7 +381,7 @@ const WorkOrderPanel: React.FC<Props> = ({
                 // So the items also show on the Work Orders page.
                 ...(scope && {
                     title: scope.title,
-                    description: scope.lines.map((l) => `${l.qty} ${l.unit}  ${l.description}`).join('\n'),
+                    description: jobItems.map((i) => `${i.quantity ?? 1} ${i.unit || ''}  ${i.item_name}`).join('\n'),
                 }),
                 scheduled_date: scheduledDate || null,
                 crew_notes: crewNotes,
@@ -476,23 +493,49 @@ const WorkOrderPanel: React.FC<Props> = ({
                             className="w-full px-3 py-2.5 border border-gray-200 rounded-xl text-sm focus:ring-2 focus:ring-[#1e3a5f] outline-none" />
                     </div>
 
-                    {/* Line items preview */}
+                    {/* Line items: remove or add before anything is created */}
                     {!loading && (
                         <div className="bg-gray-50 rounded-xl p-3">
-                            <p className="text-xs font-medium text-gray-500 mb-2">
-                                {visibleItems.filter(i => !isDividerItem(i)).length} line items will be included (prices hidden)
-                                {selectedStructure && (
-                                    <span className="ml-1 text-blue-600">· Structure {selectedStructure.structureNumber}</span>
+                            <div className="flex justify-between gap-2 mb-2 text-xs font-medium text-gray-500">
+                                <p>
+                                    {jobItems.length} line items will be included (prices hidden)
+                                    {selectedStructure && (
+                                        <span className="ml-1 text-blue-600">· Structure {selectedStructure.structureNumber}</span>
+                                    )}
+                                </p>
+                                {removed.length > 0 && (
+                                    <button onClick={() => setRemoved([])} className="text-blue-600 hover:underline">
+                                        Put back removed
+                                    </button>
                                 )}
-                            </p>
-                            <div className="space-y-1 max-h-32 overflow-y-auto">
-                                {visibleItems.filter(i => !isDividerItem(i)).map((item, i) => (
+                            </div>
+                            <div className="space-y-1 max-h-40 overflow-y-auto">
+                                {jobItems.map((item) => (
                                     <div key={item.id} className="flex items-center gap-2 text-xs text-gray-700">
-                                        <span className="w-4 h-4 bg-[#1e3a5f]/10 rounded text-[#1e3a5f] flex items-center justify-center text-[10px] font-bold">{i + 1}</span>
-                                        <span className="flex-1 truncate">{item.item_name}</span>
-                                        <span className="text-gray-400">× {item.quantity || 1}</span>
+                                        <span className="flex-1">{item.item_name}</span>
+                                        <span className="text-gray-400">{item.quantity ?? 1} {item.unit}</span>
+                                        <button
+                                            onClick={() => setRemoved((ids) => [...ids, String(item.id)])}
+                                            aria-label={`Remove ${item.item_name}`}
+                                            className="p-1 text-gray-400 hover:text-red-600"
+                                        >
+                                            <X className="w-3.5 h-3.5" />
+                                        </button>
                                     </div>
                                 ))}
+                            </div>
+                            <div className="flex gap-1.5 mt-2">
+                                <input value={newLine.item_name} onChange={(e) => setNewLine({ ...newLine, item_name: e.target.value })}
+                                    placeholder="Add a line item" aria-label="New line description"
+                                    className="flex-1 min-w-0 px-2 py-1.5 border border-gray-200 rounded-lg text-xs" />
+                                <input value={newLine.quantity} onChange={(e) => setNewLine({ ...newLine, quantity: e.target.value })}
+                                    type="number" min="0" step="any" aria-label="Quantity"
+                                    className="w-16 px-2 py-1.5 border border-gray-200 rounded-lg text-xs" />
+                                <input value={newLine.unit} onChange={(e) => setNewLine({ ...newLine, unit: e.target.value })}
+                                    aria-label="Unit" className="w-14 px-2 py-1.5 border border-gray-200 rounded-lg text-xs" />
+                                <button onClick={addLine} className="px-3 py-1.5 rounded-lg bg-[#1e3a5f] text-white text-xs font-medium">
+                                    Add
+                                </button>
                             </div>
                         </div>
                     )}
