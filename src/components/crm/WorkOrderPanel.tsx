@@ -53,7 +53,7 @@ const WorkOrderPanel: React.FC<Props> = ({
     const [quoteTotals, setQuoteTotals] = useState<any>(null);
     const [removed, setRemoved] = useState<string[]>([]);
     const [added, setAdded] = useState<any[]>([]);
-    const [newLine, setNewLine] = useState({ item_name: '', quantity: '1', unit: 'EA' });
+    const [newLine, setNewLine] = useState({ item_name: '', quantity: '1', unit: 'EA', unit_price: '' });
     const [structures, setStructures] = useState<RoofrStructureSummary[]>([]);
     const [selectedStructureIdx, setSelectedStructureIdx] = useState<number | null>(null); // null = all
 
@@ -68,6 +68,7 @@ const WorkOrderPanel: React.FC<Props> = ({
                 ? Promise.resolve({
                     data: scope.lines.map((l, i) => ({
                         id: String(i), item_name: l.description, category: l.section, quantity: l.qty, unit: l.unit,
+                        unit_price: l.price ?? 0, tax: l.tax ?? 0,
                     })),
                 })
                 : supabase.from('quote_line_items').select('*').eq('quote_id', quoteId).order('sort_order'),
@@ -134,8 +135,9 @@ const WorkOrderPanel: React.FC<Props> = ({
         const item_name = newLine.item_name.trim();
         const quantity = Number(newLine.quantity);
         if (!item_name || !(quantity > 0)) return toast.error('Give the line a description and a quantity.');
-        setAdded((items) => [...items, { id: `added-${Date.now()}`, item_name, quantity, unit: newLine.unit.trim() }]);
-        setNewLine({ item_name: '', quantity: '1', unit: 'EA' });
+        const unit_price = Number(newLine.unit_price) || 0;
+        setAdded((items) => [...items, { id: `added-${Date.now()}`, item_name, quantity, unit: newLine.unit.trim(), unit_price }]);
+        setNewLine({ item_name: '', quantity: '1', unit: 'EA', unit_price: '' });
     };
 
     const buildPDF = () => {
@@ -269,6 +271,13 @@ const WorkOrderPanel: React.FC<Props> = ({
     );
     const orderItems = materialItems.filter((item) => !leftOff.includes(String(item.id)));
 
+    // The material order is priced from the estimate's own lines.
+    const round2 = (n: number) => Math.round(n * 100) / 100;
+    const money = (n: number) => n.toLocaleString('en-US', { style: 'currency', currency: 'USD' });
+    const lineTotal = (item: any) => round2(Number(item.quantity ?? 1) * Number(item.unit_price ?? 0));
+    const orderSubtotal = round2(orderItems.reduce((sum, item) => sum + lineTotal(item), 0));
+    const orderTax = round2(orderItems.reduce((sum, item) => sum + Number(item.tax ?? 0), 0));
+
     const jobTotal = () => {
         if (scope) return scope.total;
         const manual = quoteTotals?.use_manual_totals ? quoteTotals[`manual_${selectedTier}_total`] : null;
@@ -285,8 +294,15 @@ const WorkOrderPanel: React.FC<Props> = ({
         doc.text([`Job: ${customerName}`, `Deliver to: ${customerAddress}`, `Reference: ${workOrderNumber}`, 'Supplier:'], 15, 40);
         autoTable(doc, {
             startY: 60,
-            head: [['#', 'Material', 'Qty', 'Unit']],
-            body: orderItems.map((item, i) => [String(i + 1), item.item_name, String(item.quantity ?? 1), item.unit || '']),
+            head: [['#', 'Material', 'Qty', 'Unit', ...(orderSubtotal ? ['Scope price', 'Total'] : [])]],
+            body: orderItems.map((item, i) => [
+                String(i + 1), item.item_name, String(item.quantity ?? 1), item.unit || '',
+                ...(orderSubtotal ? (item.unit_price ? [money(Number(item.unit_price)), money(lineTotal(item))] : ['', '']) : []),
+            ]),
+            foot: orderSubtotal
+                ? [['', 'Subtotal', '', '', '', money(orderSubtotal)], ['', 'Tax', '', '', '', money(orderTax)], ['', 'Total', '', '', '', money(round2(orderSubtotal + orderTax))]]
+                : undefined,
+            showFoot: 'lastPage',
             headStyles: { fillColor: [30, 58, 95], textColor: 255, fontSize: 8 },
             bodyStyles: { fontSize: 8 },
         });
@@ -358,8 +374,11 @@ const WorkOrderPanel: React.FC<Props> = ({
             order_date: new Date().toLocaleDateString('en-CA'),
             items: orderItems.map((item) => ({
                 id: String(item.id), description: item.item_name, quantity: Number(item.quantity ?? 1),
-                unit: item.unit || '', unitPrice: 0, total: 0,
+                unit: item.unit || '', unitPrice: Number(item.unit_price ?? 0), total: lineTotal(item),
             })),
+            subtotal: orderSubtotal,
+            tax: orderTax,
+            total: round2(orderSubtotal + orderTax),
         });
         if (error) toast.error(`The material order was not added to Material Orders: ${error.message}`);
     };
@@ -533,6 +552,9 @@ const WorkOrderPanel: React.FC<Props> = ({
                                     className="w-16 px-2 py-1.5 border border-gray-200 rounded-lg text-xs" />
                                 <input value={newLine.unit} onChange={(e) => setNewLine({ ...newLine, unit: e.target.value })}
                                     aria-label="Unit" className="w-14 px-2 py-1.5 border border-gray-200 rounded-lg text-xs" />
+                                <input value={newLine.unit_price} onChange={(e) => setNewLine({ ...newLine, unit_price: e.target.value })}
+                                    type="number" min="0" step="any" placeholder="Price" aria-label="Unit price"
+                                    className="w-20 px-2 py-1.5 border border-gray-200 rounded-lg text-xs" />
                                 <button onClick={addLine} className="px-3 py-1.5 rounded-lg bg-[#1e3a5f] text-white text-xs font-medium">
                                     Add
                                 </button>
@@ -562,8 +584,14 @@ const WorkOrderPanel: React.FC<Props> = ({
                                             />
                                             <span className="flex-1">{item.item_name}</span>
                                             <span className="text-gray-400">{item.quantity ?? 1} {item.unit}</span>
+                                            <span className="w-20 text-right">{item.unit_price ? money(lineTotal(item)) : '—'}</span>
                                         </label>
                                     ))}
+                                    {orderSubtotal > 0 && (
+                                        <p className="pt-1 text-right font-medium">
+                                            {money(round2(orderSubtotal + orderTax))} with {money(orderTax)} tax
+                                        </p>
+                                    )}
                                 </div>
                             )}
                         </div>
