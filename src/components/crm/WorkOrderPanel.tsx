@@ -8,10 +8,17 @@ import jsPDF from 'jspdf';
 import { foldDocumentText } from '@/lib/pdfGenerator';
 import autoTable from 'jspdf-autotable';
 import type { RoofrStructureSummary } from '@/lib/roofrReport';
+import { isMaterial, type ScopeLine } from '@/lib/scopeBuilder/saved';
+import { db } from '@/lib/database';
+import { buildStoredDocumentUrl } from '@/lib/documentAccess';
+import { formatFileSize } from '@/lib/storage';
+import { secureUpload } from '@/lib/storageUtils';
 
 interface Props {
-    quoteId: string;
-    quoteNumber: string;
+    /** A work order is made from a signed quote, or from a saved scope. */
+    quoteId?: string;
+    quoteNumber?: string;
+    scope?: { title: string; total: number; lines: ScopeLine[] };
     companyId: string;
     customerId?: string;
     customerName: string;
@@ -31,7 +38,7 @@ interface Props {
 const WorkOrderPanel: React.FC<Props> = ({
     quoteId, quoteNumber, companyId, customerId,
     customerName, customerAddress, projectDescription,
-    signedTier, company, onClose, onSaved,
+    signedTier, company, onClose, onSaved, scope,
 }) => {
     const [selectedTier, setSelectedTier] = useState<'good' | 'better' | 'best'>(signedTier ?? 'good');
     const [scheduledDate, setScheduledDate] = useState('');
@@ -40,6 +47,10 @@ const WorkOrderPanel: React.FC<Props> = ({
     const [lineItems, setLineItems] = useState<any[]>([]);
     const [loading, setLoading] = useState(true);
     const [saving, setSaving] = useState(false);
+    const [makeMaterials, setMakeMaterials] = useState(true);
+    const [makeProject, setMakeProject] = useState(true);
+    const [leftOff, setLeftOff] = useState<string[]>([]);
+    const [quoteTotals, setQuoteTotals] = useState<any>(null);
     const [structures, setStructures] = useState<RoofrStructureSummary[]>([]);
     const [selectedStructureIdx, setSelectedStructureIdx] = useState<number | null>(null); // null = all
 
@@ -50,9 +61,17 @@ const WorkOrderPanel: React.FC<Props> = ({
     const loadData = async () => {
         setLoading(true);
         const [{ data: items }, { data: num }, { data: quoteRow }] = await Promise.all([
-            supabase.from('quote_line_items').select('*').eq('quote_id', quoteId).order('sort_order'),
+            scope
+                ? Promise.resolve({
+                    data: scope.lines.map((l, i) => ({
+                        id: String(i), item_name: l.description, category: l.section, quantity: l.qty, unit: l.unit,
+                    })),
+                })
+                : supabase.from('quote_line_items').select('*').eq('quote_id', quoteId).order('sort_order'),
             supabase.rpc('get_next_work_order_number', { p_company_id: companyId }),
-            supabase.from('quotes').select('measurement_data, measurement_provider').eq('id', quoteId).single(),
+            scope
+                ? Promise.resolve({ data: null })
+                : supabase.from('quotes').select('measurement_data, measurement_provider, good_total, better_total, best_total, use_manual_totals, manual_good_total, manual_better_total, manual_best_total').eq('id', quoteId).single(),
         ]);
         if (items) setLineItems(items);
         if (num) {
@@ -66,6 +85,7 @@ const WorkOrderPanel: React.FC<Props> = ({
                 .eq('company_id', companyId);
             setWorkOrderNumber(`WO-${new Date().getFullYear()}-${String((count || 0) + 1).padStart(3, '0')}`);
         }
+        setQuoteTotals(quoteRow);
         if (quoteRow?.measurement_data) {
             const data = quoteRow.measurement_data as any;
             const structureList: RoofrStructureSummary[] = Array.isArray(data.structures)
@@ -129,8 +149,10 @@ const WorkOrderPanel: React.FC<Props> = ({
 
         // Left column
         doc.setFont('helvetica', 'bold'); doc.text('Work Order #', leftX, y); doc.setFont('helvetica', 'normal'); doc.text(workOrderNumber, leftX + 28, y);
-        y += 6; doc.setFont('helvetica', 'bold'); doc.text('Quote Ref', leftX, y); doc.setFont('helvetica', 'normal'); doc.text(quoteNumber, leftX + 28, y);
-        y += 6; doc.setFont('helvetica', 'bold'); doc.text('Tier', leftX, y); doc.setFont('helvetica', 'normal'); doc.text(tierLabel[selectedTier], leftX + 28, y);
+        if (!scope) {
+            y += 6; doc.setFont('helvetica', 'bold'); doc.text('Quote Ref', leftX, y); doc.setFont('helvetica', 'normal'); doc.text(quoteNumber ?? '', leftX + 28, y);
+            y += 6; doc.setFont('helvetica', 'bold'); doc.text('Tier', leftX, y); doc.setFont('helvetica', 'normal'); doc.text(tierLabel[selectedTier], leftX + 28, y);
+        }
 
         // Right column
         y = 42;
@@ -226,22 +248,116 @@ const WorkOrderPanel: React.FC<Props> = ({
         buildPDF().save(`WorkOrder-${workOrderNumber}-${customerName.replace(/\s+/g, '-')}.pdf`);
     };
 
+    const materialItems = visibleItems.filter(
+        (item) => !isDividerItem(item) && !item.is_labor && item.quantity !== 0 && isMaterial(item.item_name || ''),
+    );
+    const orderItems = materialItems.filter((item) => !leftOff.includes(String(item.id)));
+
+    const jobTotal = () => {
+        if (scope) return scope.total;
+        const manual = quoteTotals?.use_manual_totals ? quoteTotals[`manual_${selectedTier}_total`] : null;
+        return Number(manual ?? quoteTotals?.[`${selectedTier}_total`] ?? 0);
+    };
+
+    const buildMaterialPDF = () => {
+        const doc = new jsPDF({ orientation: 'portrait', unit: 'mm', format: 'letter' });
+        foldDocumentText(doc);
+        doc.setFontSize(16);
+        doc.text('MATERIAL ORDER', 15, 18);
+        doc.setFontSize(9);
+        doc.text([company.name, company.phone || ''], 15, 26);
+        doc.text([`Job: ${customerName}`, `Deliver to: ${customerAddress}`, `Reference: ${workOrderNumber}`, 'Supplier:'], 15, 40);
+        autoTable(doc, {
+            startY: 60,
+            head: [['#', 'Material', 'Qty', 'Unit']],
+            body: orderItems.map((item, i) => [String(i + 1), item.item_name, String(item.quantity ?? 1), item.unit || '']),
+            headStyles: { fillColor: [30, 58, 95], textColor: 255, fontSize: 8 },
+            bodyStyles: { fontSize: 8 },
+        });
+        return doc;
+    };
+
+    // Returns the project's id. Updates the one already made for this job rather than adding another.
+    const saveProject = async () => {
+        const name = `${customerName} - ${scope ? scope.title : `Quote ${quoteNumber}`}`;
+        const { data: existing, error: findError } = await supabase
+            .from('projects')
+            .select('id, name, status, auto_from_scope')
+            .eq('company_id', companyId)
+            .or(`contact_id.eq.${customerId},customer_id.eq.${customerId}`);
+        if (findError) throw findError;
+        const match = existing?.find((p) => p.name === name) ?? existing?.find((p) => p.auto_from_scope && p.status === 'planning');
+        const fields = {
+            name,
+            value: jobTotal(),
+            estimated_budget: jobTotal(),
+            description: visibleItems.filter((i) => !isDividerItem(i)).map((i) => `${i.quantity ?? 1} ${i.unit || ''}  ${i.item_name}`).join('\n'),
+            // The chosen estimate now sets these, not the claim totals.
+            auto_from_scope: false,
+        };
+        const { data, error } = match
+            ? await supabase.from('projects').update(fields).eq('id', match.id).select('id').single()
+            : await supabase.from('projects').insert({
+                ...fields,
+                company_id: companyId,
+                customer_id: customerId!,
+                contact_id: customerId!,
+                status: 'planning',
+                project_number: `PRJ-${Date.now()}`,
+                address: customerAddress,
+            }).select('id').single();
+        if (error) throw error;
+        return data.id as string;
+    };
+
+    // Work orders and material orders are kept in the customer's Documents.
+    const saveToDocuments = async (pdf: jsPDF, label: string) => {
+        try {
+            const blob = pdf.output('blob');
+            const name = `${label} - ${customerName}.pdf`;
+            const upload = await secureUpload('documents', customerId!, blob, `order-${Date.now()}.pdf`, 'application/pdf');
+            const created = await db.createDocument({
+                company_id: companyId,
+                contact_id: customerId!,
+                name,
+                type: 'other',
+                url: buildStoredDocumentUrl(upload.publicUrl, 'documents', upload.path),
+                size: formatFileSize(blob.size),
+            });
+            if (!created) throw new Error('its record was not saved');
+        } catch (err: any) {
+            toast.error(`${label} could not be saved to Documents: ${err.message}`);
+        }
+    };
+
     const saveWorkOrder = async () => {
         setSaving(true);
         try {
+            const projectId = makeProject && customerId ? await saveProject() : null;
             const { error } = await supabase.from('work_orders').insert({
+                project_id: projectId,
                 company_id: companyId,
-                quote_id: quoteId,
+                quote_id: quoteId ?? null,
                 customer_id: customerId || null,
+                contact_id: customerId || null,
                 work_order_number: workOrderNumber,
                 status: 'scheduled',
-                selected_tier: selectedTier,
+                selected_tier: scope ? null : selectedTier,
+                // So the items also show on the Work Orders page.
+                ...(scope && {
+                    title: scope.title,
+                    description: scope.lines.map((l) => `${l.qty} ${l.unit}  ${l.description}`).join('\n'),
+                }),
                 scheduled_date: scheduledDate || null,
                 crew_notes: crewNotes,
             });
             if (error) throw error;
             toast.success(`Work Order ${workOrderNumber} created!`);
             downloadPDF();
+            if (customerId) {
+                await saveToDocuments(buildPDF(), `Work order ${workOrderNumber}`);
+                if (makeMaterials && orderItems.length) await saveToDocuments(buildMaterialPDF(), `Material order ${workOrderNumber}`);
+            }
             onSaved();
         } catch (err: any) {
             toast.error('Failed to create work order: ' + err.message);
@@ -260,8 +376,8 @@ const WorkOrderPanel: React.FC<Props> = ({
                             <ClipboardList className="w-5 h-5 text-white" />
                         </div>
                         <div>
-                            <h2 className="text-lg font-bold text-gray-900">Generate Work Order</h2>
-                            <p className="text-sm text-gray-500">Quote {quoteNumber} · {customerName}</p>
+                            <h2 className="text-lg font-bold text-gray-900">Create job documents</h2>
+                            <p className="text-sm text-gray-500">{scope ? scope.title : `Quote ${quoteNumber}`} · {customerName}</p>
                         </div>
                     </div>
                     <button onClick={onClose} className="p-2 text-gray-400 hover:text-gray-600 rounded-lg">
@@ -278,7 +394,7 @@ const WorkOrderPanel: React.FC<Props> = ({
                     </div>
 
                     {/* Tier selector */}
-                    <div>
+                    {!scope && <div>
                         <div className="flex items-center justify-between mb-2">
                             <label className="block text-xs font-medium text-gray-500">Tier (line items to include)</label>
                             {signedTier && (
@@ -298,7 +414,7 @@ const WorkOrderPanel: React.FC<Props> = ({
                                 </button>
                             ))}
                         </div>
-                    </div>
+                    </div>}
 
                     {/* Building picker — only shown when measurement report has multiple structures */}
                     {structures.length > 1 && (
@@ -362,6 +478,35 @@ const WorkOrderPanel: React.FC<Props> = ({
                         </div>
                     )}
 
+                    {customerId && (
+                        <div className="space-y-2 text-sm text-gray-700">
+                            <p className="text-xs font-medium text-gray-500">Also create from this {scope ? 'estimate' : 'quote'}</p>
+                            <label className="flex items-center gap-2">
+                                <input type="checkbox" checked={makeProject} onChange={(e) => setMakeProject(e.target.checked)} />
+                                Project
+                            </label>
+                            <label className="flex items-center gap-2">
+                                <input type="checkbox" checked={makeMaterials} onChange={(e) => setMakeMaterials(e.target.checked)} />
+                                Material order (PDF in Documents)
+                            </label>
+                            {makeMaterials && (
+                                <div className="max-h-32 overflow-y-auto pl-6 space-y-1 text-xs">
+                                    {materialItems.map((item) => (
+                                        <label key={item.id} className="flex items-center gap-2">
+                                            <input
+                                                type="checkbox"
+                                                checked={!leftOff.includes(String(item.id))}
+                                                onChange={(e) => setLeftOff((ids) => e.target.checked ? ids.filter((id) => id !== String(item.id)) : [...ids, String(item.id)])}
+                                            />
+                                            <span className="flex-1">{item.item_name}</span>
+                                            <span className="text-gray-400">{item.quantity ?? 1} {item.unit}</span>
+                                        </label>
+                                    ))}
+                                </div>
+                            )}
+                        </div>
+                    )}
+
                     {/* Crew notes */}
                     <div>
                         <label className="block text-xs font-medium text-gray-500 mb-1">Crew Notes</label>
@@ -382,7 +527,7 @@ const WorkOrderPanel: React.FC<Props> = ({
                     </button>
                     <button onClick={saveWorkOrder} disabled={saving}
                         className="flex-1 flex items-center justify-center gap-2 px-4 py-2.5 bg-[#1e3a5f] hover:bg-[#152d4a] text-white rounded-xl text-sm font-semibold transition-colors disabled:opacity-50">
-                        <Check className="w-4 h-4" /> {saving ? 'Saving…' : 'Save & Download WO'}
+                        <Check className="w-4 h-4" /> {saving ? 'Saving…' : 'Create'}
                     </button>
                 </div>
             </div>
