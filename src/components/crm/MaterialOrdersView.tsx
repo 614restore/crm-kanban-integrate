@@ -191,7 +191,7 @@ export default function MaterialOrdersView() {
         tax: Number(mo.tax || 0),
         shipping: Number(mo.shipping || 0),
         total: Number(mo.total || 0),
-        items: [], // Items loaded separately if needed
+        items: (mo as any).items || [],
         notes: mo.notes,
         attachments: mo.attachments || [],
         createdBy: mo.created_by,
@@ -358,6 +358,8 @@ export default function MaterialOrdersView() {
         total: parseFloat(total) || 0,
         description: notes.trim() || '',
         notes: notes.trim() || undefined,
+        items,
+        attachments,
         created_by: profile.id,
       };
 

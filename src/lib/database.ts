@@ -428,6 +428,7 @@ export interface DbSupplier {
 }
 
 export interface DbMaterialOrder {
+  attachments?: string[];
   id: string;
   company_id: string;
   supplier_id: string;

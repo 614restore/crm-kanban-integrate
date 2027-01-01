@@ -74,7 +74,7 @@ const EMPTY: SalesData = { appointments: [], signedQuotes: [], customers: [], pa
 async function loadSalesData(companyId: string, window: DateRange): Promise<SalesData> {
   const from = window.from.toISOString();
   const to = window.to.toISOString();
-  const [appts, quotes, customers, payments] = await Promise.all([
+  const [appts, quotes, customers, payments, claims] = await Promise.all([
     supabase
       .from('appointments')
       .select('customer_id, contact_id, assigned_to, status, start_time, created_at')
@@ -96,9 +96,31 @@ async function loadSalesData(companyId: string, window: DateRange): Promise<Sale
       .select('customer_id, contact_id, amount, payment_date, created_at')
       .eq('company_id', companyId)
       .or(`and(payment_date.gte.${from},payment_date.lt.${to}),and(payment_date.is.null,created_at.gte.${from},created_at.lt.${to})`),
+    // Approved insurance scopes, dated from when the claim was opened.
+    supabase
+      .from('insurance_claims')
+      .select('id, contact_id, approved_amount, created_at')
+      .eq('company_id', companyId)
+      .gt('approved_amount', 0)
+      .neq('status', 'denied'),
   ]);
-  const failed = [appts, quotes, customers, payments].find((r) => r.error);
+  const failed = [appts, quotes, customers, payments, claims].find((r) => r.error);
   if (failed?.error) throw failed.error;
+
+  // A signed quote is the contract, so it counts instead of the scope.
+  const signed = new Set(
+    (quotes.data ?? []).filter((q: any) => q.signed_at && !q.is_archived).map((q: any) => q.customer_id ?? q.contact_id),
+  );
+  const approvedScopes = (claims.data ?? [])
+    .filter((c: any) => !signed.has(c.contact_id))
+    .map((c: any) => ({
+      id: c.id,
+      customerId: c.contact_id,
+      createdBy: null,
+      signedAt: c.created_at,
+      contingencySignedAt: null,
+      value: Number(c.approved_amount),
+    }));
 
   return {
     appointments: (appts.data ?? []).map((a: any) => ({
@@ -118,7 +140,7 @@ async function loadSalesData(companyId: string, window: DateRange): Promise<Sale
         contingencySignedAt: q.contingency_signed_at,
         // Once signed it is worth the tier chosen, even if its status moved on since.
         value: q.signed_at ? quoteValue({ ...toQuoteSummary(q), status: 'signed' }) : 0,
-      })),
+      })).concat(approvedScopes),
     customers: (customers.data ?? []).map((c: any) => ({
       id: c.id,
       assignedTo: c.assigned_to,
