@@ -758,6 +758,9 @@ export default function ScopeBuilderDialog({
         total: totals.grand,
         carrier_total: data.carrierName ? totals.carrierGrand : null,
         unpriced_lines: totals.unpriced,
+        lines: data.lines
+          .filter((l) => l.qty > 0)
+          .map((l) => ({ description: l.description, qty: l.qty, unit: l.unit, section: sectionOf(l) })),
       });
       window.dispatchEvent(new Event(ESTIMATE_SAVED));
       onDocumentSaved?.({

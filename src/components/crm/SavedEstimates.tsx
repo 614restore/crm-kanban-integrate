@@ -4,6 +4,7 @@ import { toast } from 'sonner';
 import { supabase } from '@/lib/supabase';
 import { formatCurrency } from '@/lib/crmData';
 import { buildDocumentDisplayUrl } from '@/lib/documentAccess';
+import WorkOrderPanel from '@/components/crm/WorkOrderPanel';
 import { ESTIMATE_SAVED, summarizeEstimates, type SavedEstimate } from '@/lib/scopeBuilder/saved';
 
 interface ScopeFile {
@@ -19,12 +20,13 @@ export default function SavedEstimates({ contactId, showOriginals }: { contactId
   const [rows, setRows] = useState<SavedEstimate[]>([]);
   const [carrierRcv, setCarrierRcv] = useState<number | null>(null);
   const [failed, setFailed] = useState(false);
+  const [workOrder, setWorkOrder] = useState<Omit<React.ComponentProps<typeof WorkOrderPanel>, 'onClose' | 'onSaved'> | null>(null);
 
   const load = useCallback(async () => {
     const [saved, scopes] = await Promise.all([
       supabase
         .from('scope_estimates')
-        .select('id, title, total, carrier_total, unpriced_lines, status, created_at, documents(url)')
+        .select('id, title, total, carrier_total, unpriced_lines, status, created_at, lines, documents(url)')
         .eq('customer_id', contactId)
         .order('created_at', { ascending: false }),
       supabase
@@ -78,6 +80,29 @@ export default function SavedEstimates({ contactId, showOriginals }: { contactId
     const { error } = await supabase.from('scope_estimates').update({ status }).eq('id', id);
     if (error) toast.error(`Could not update the estimate: ${error.message}`);
     await load();
+  };
+
+  const startWorkOrder = async (row: SavedEstimate) => {
+    if (!row.lines?.length)
+      return toast.error('This estimate was saved before work orders could use it. Build and save it again.');
+    const customer = await supabase
+      .from('customers')
+      .select('company_id, first_name, last_name, address, city, state, zip')
+      .eq('id', contactId)
+      .single();
+    if (customer.error) return toast.error('Could not load the customer.');
+    const c = customer.data;
+    const company = await supabase.from('companies').select('name, phone, email, license_number').eq('id', c.company_id).single();
+    if (company.error) return toast.error('Could not load your company details.');
+    setWorkOrder({
+      scope: { title: row.title, total: Number(row.total), lines: row.lines },
+      companyId: c.company_id,
+      customerId: contactId,
+      customerName: [c.first_name, c.last_name].filter(Boolean).join(' '),
+      customerAddress: [c.address, c.city, [c.state, c.zip].filter(Boolean).join(' ')].filter(Boolean).join(', '),
+      projectDescription: row.title,
+      company: company.data,
+    });
   };
 
   if (failed) return <p className="mt-4 text-sm text-red-700">Could not load the saved estimates.</p>;
@@ -142,6 +167,9 @@ export default function SavedEstimates({ contactId, showOriginals }: { contactId
                   Open
                 </a>
               )}
+              <button onClick={() => startWorkOrder(r)} className="font-medium text-blue-600 hover:underline">
+                Convert to job
+              </button>
               <button
                 onClick={() => setStatus(r.id, r.status === 'approved' ? 'pending' : 'approved')}
                 className="font-medium text-gray-600 hover:text-gray-900"
@@ -156,6 +184,7 @@ export default function SavedEstimates({ contactId, showOriginals }: { contactId
         Pending is what the newest estimate adds over the approved amount. Project Value is not changed. To remove an
         estimate, delete its PDF in Documents.
       </p>
+      {workOrder && <WorkOrderPanel {...workOrder} onClose={() => setWorkOrder(null)} onSaved={() => setWorkOrder(null)} />}
     </div>
     </>
   );

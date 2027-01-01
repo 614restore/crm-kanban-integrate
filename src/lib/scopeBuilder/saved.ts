@@ -1,5 +1,21 @@
 /** An estimate saved from the scope builder (table scope_estimates). */
+/** One item of a saved estimate, as a crew needs it: no prices. */
+export interface ScopeLine {
+  description: string;
+  qty: number;
+  unit: string;
+  section: string;
+}
+
+/** Whether a line is something to order from a supplier, not labor, removal, fees or access. */
+export const isMaterial = (description: string) =>
+  !/labou?r|minimum|permit|debris|dumpster|haul|disposal|access|^(remove|tear[ -]?off|detach)\b(?! (and|&) (replace|reset))/i.test(
+    description.trim()
+  );
+
 export interface SavedEstimate {
+  /** null on an estimate saved before its items were kept. */
+  lines: ScopeLine[] | null;
   id: string;
   title: string;
   total: number;
