@@ -330,6 +330,24 @@ const WorkOrderPanel: React.FC<Props> = ({
         }
     };
 
+    // Listed on the Material Orders page, where a supplier and prices are added.
+    const saveMaterialOrder = async (projectId: string | null) => {
+        const { error } = await supabase.from('material_orders').insert({
+            company_id: companyId,
+            contact_id: customerId,
+            job_id: projectId,
+            quote_id: quoteId ?? null,
+            order_number: `MO-${workOrderNumber.replace(/^WO-/, '')}`,
+            status: 'pending',
+            order_date: new Date().toLocaleDateString('en-CA'),
+            items: orderItems.map((item) => ({
+                id: String(item.id), description: item.item_name, quantity: Number(item.quantity ?? 1),
+                unit: item.unit || '', unitPrice: 0, total: 0,
+            })),
+        });
+        if (error) toast.error(`The material order was not added to Material Orders: ${error.message}`);
+    };
+
     const saveWorkOrder = async () => {
         setSaving(true);
         try {
@@ -352,6 +370,7 @@ const WorkOrderPanel: React.FC<Props> = ({
                 crew_notes: crewNotes,
             });
             if (error) throw error;
+            if (makeMaterials && customerId && orderItems.length) await saveMaterialOrder(projectId);
             toast.success(`Work Order ${workOrderNumber} created!`);
             downloadPDF();
             if (customerId) {
@@ -487,7 +506,7 @@ const WorkOrderPanel: React.FC<Props> = ({
                             </label>
                             <label className="flex items-center gap-2">
                                 <input type="checkbox" checked={makeMaterials} onChange={(e) => setMakeMaterials(e.target.checked)} />
-                                Material order (PDF in Documents)
+                                Material order
                             </label>
                             {makeMaterials && (
                                 <div className="max-h-32 overflow-y-auto pl-6 space-y-1 text-xs">

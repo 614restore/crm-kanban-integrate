@@ -189,7 +189,8 @@ const earliest = (a: string | null, b: string | null) =>
  *    came first, so an insurance job is not counted again when the full quote
  *    is signed later.
  *  - Sold revenue: what the quotes signed in full during the range are worth
- *    (an insurance job adds its value when its quote is signed).
+ *    (an insurance job with an approved scope and no signed quote counts the
+ *    carrier's approved amount).
  *  - Lost: customers moved to Lost/Declined during the range.
  *  - Collected: payments received during the range.
  * Appointments count for the rep they are assigned to and inspections for

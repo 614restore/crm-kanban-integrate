@@ -1,3 +1,4 @@
+import { SOLD_STATUSES } from '@/lib/statusDefinitions';
 import React, { useReducer, useEffect, useCallback, useRef, Suspense, useState } from 'react';
 import { ESTIMATE_SAVED } from '@/lib/scopeBuilder/saved';
 import { lazyScreen } from '@/lib/lazyScreen';
@@ -969,6 +970,16 @@ function CRMApp() {
         subcontractor_company: tm.subcontractor_company,
       }));
       const teamMembers: TeamMember[] = mappedTeamMembers.length ? mappedTeamMembers : keptTeamMembers;
+      // What each rep has brought in, from their own customers. A signed contingency is a sale.
+      for (const member of teamMembers) {
+        const mine = contacts.filter((c) => c.assignedTo === member.id);
+        const won = mine.filter((c) => c.status === 'contingency' || (SOLD_STATUSES as readonly string[]).includes(c.status));
+        member.performance = {
+          leadsGenerated: mine.length,
+          dealsClosed: won.length,
+          revenue: won.reduce((sum, c) => sum + (c.projectValue || 0), 0),
+        };
+      }
 
       const quotes = dbQuotes ? dbQuotes.map(toQuoteSummary) : keep('quotes');
 
@@ -1076,7 +1087,8 @@ function CRMApp() {
         tax: Number(mo.tax || 0),
         shipping: Number(mo.shipping || 0),
         total: Number(mo.total || mo.total_cost || 0),
-        items: [],
+        items: mo.items || [],
+        attachments: mo.attachments || [],
         notes: mo.notes,
         createdBy: mo.created_by,
         createdAt: mo.created_at,
