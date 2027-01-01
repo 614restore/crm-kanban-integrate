@@ -1,10 +1,13 @@
 /** An estimate saved from the scope builder (table scope_estimates). */
-/** One item of a saved estimate, as a crew needs it: no prices. */
+/** One item of a saved estimate. Prices go on the material order, never on a work order. */
 export interface ScopeLine {
   description: string;
   qty: number;
   unit: string;
   section: string;
+  /** The estimate's unit price and the line's tax; unset on estimates saved without them. */
+  price?: number | null;
+  tax?: number;
 }
 
 /** Whether a line is something to order from a supplier, not labor, removal, fees or access. */

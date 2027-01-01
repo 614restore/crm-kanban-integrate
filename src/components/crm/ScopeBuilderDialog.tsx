@@ -760,7 +760,9 @@ export default function ScopeBuilderDialog({
         unpriced_lines: totals.unpriced,
         lines: data.lines
           .filter((l) => l.qty > 0)
-          .map((l) => ({ description: l.description, qty: l.qty, unit: l.unit, section: sectionOf(l) })),
+          .map((l) => ({
+            description: l.description, qty: l.qty, unit: l.unit, section: sectionOf(l), price: l.price, tax: l.tax,
+          })),
       });
       window.dispatchEvent(new Event(ESTIMATE_SAVED));
       onDocumentSaved?.({

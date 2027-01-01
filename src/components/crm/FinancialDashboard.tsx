@@ -542,8 +542,9 @@ export default function FinancialDashboard() {
             .filter((c) => activeStatuses.includes(c.status))
             .map((c) => c.id)
         );
+        // A pending order has not been placed, and may still carry estimate prices.
         const materialCost = state.materialOrders
-          .filter((o) => o.status !== 'cancelled' && (o.contactId ? activeContactIds.has(o.contactId) : true))
+          .filter((o) => o.status !== 'cancelled' && o.status !== 'pending' && (o.contactId ? activeContactIds.has(o.contactId) : true))
           .reduce((sum, o) => sum + o.total, 0);
         const subCost = state.projects
           .reduce((sum, p) => sum + (p.actualSubcontractorCost || 0), 0) +
