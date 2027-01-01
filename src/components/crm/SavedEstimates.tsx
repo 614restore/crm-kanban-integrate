@@ -92,7 +92,7 @@ export default function SavedEstimates({ contactId, showOriginals }: { contactId
       .single();
     if (customer.error) return toast.error('Could not load the customer.');
     const c = customer.data;
-    const company = await supabase.from('companies').select('name, phone, email, contractor_license').eq('id', c.company_id).single();
+    const company = await supabase.from('companies').select('name, phone, email, license_number').eq('id', c.company_id).single();
     if (company.error) return toast.error('Could not load your company details.');
     setWorkOrder({
       scope: { title: row.title, total: Number(row.total), lines: row.lines },
@@ -101,7 +101,7 @@ export default function SavedEstimates({ contactId, showOriginals }: { contactId
       customerName: [c.first_name, c.last_name].filter(Boolean).join(' '),
       customerAddress: [c.address, c.city, [c.state, c.zip].filter(Boolean).join(' ')].filter(Boolean).join(', '),
       projectDescription: row.title,
-      company: { ...company.data, license_number: company.data.contractor_license },
+      company: company.data,
     });
   };
 
