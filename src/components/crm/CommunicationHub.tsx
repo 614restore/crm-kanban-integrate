@@ -996,7 +996,7 @@ export default function CommunicationHub() {
                       {/* Template Header */}
                       <div className="bg-gradient-to-r from-gray-50 to-gray-100 p-4 border-b border-gray-200">
                         <div className="flex items-start justify-between mb-2">
-                          <div className="flex items-center gap-2">
+                          <div className="flex flex-wrap items-center gap-2">
                             <div className={`w-8 h-8 rounded-lg flex items-center justify-center ${
                               template.type === 'email' ? 'bg-blue-100' : 'bg-green-100'
                             }`}>
