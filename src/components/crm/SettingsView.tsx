@@ -12,6 +12,7 @@ import { db } from '@/lib/database';
 import { uploadCompanyLogo, uploadUserAvatar, validateImageFile } from '@/lib/storage';
 import useIntegrations from '@/hooks/useIntegrations';
 import IntegrationConfigDialog from '@/components/IntegrationConfigDialog';
+import { InstantRooferKeyCard } from '@/components/quote/InstantRoofer';
 import AIEstimatingPanel from '@/components/AIEstimatingPanel';
 import MapProviderSettings from '@/components/settings/MapProviderSettings';
 import MySignatureSettings from '@/components/settings/MySignatureSettings';
@@ -2221,6 +2222,8 @@ export default function SettingsView() {
               <h3 className="text-xl font-semibold text-gray-900 mb-2">Integrations</h3>
               <p className="text-sm text-gray-500">Connect third-party services to enhance your CRM workflow.</p>
             </div>
+
+            {effectiveCompanyId && <InstantRooferKeyCard companyId={effectiveCompanyId} />}
 
             {Object.entries(integrationsByCategory).map(([category, items]) => (
               <div key={category}>
