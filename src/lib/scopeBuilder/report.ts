@@ -174,6 +174,17 @@ const varianceNotes = (lines: ReportLine[]) =>
     return [{ title: `${l.description} ${signed(diff)}`, text: why }];
   });
 
+/** The full siding quantity, printed beside a siding install line: it is what gets ordered. */
+const sidingTotal = (d: ReportData, l: ReportLine) => {
+  if (!/^Siding, install/.test(l.description)) return "";
+  // After an R&R line the install line is the waste alone; otherwise it is already the total.
+  const wall = l.description.startsWith("Siding, install:")
+    ? d.lines.find((x) => x.description === "Remove and replace siding")?.qty ?? 0
+    : 0;
+  const sf = wall + l.qty;
+  return ` (${sf.toLocaleString("en-US")} SF = ${(sf / 100).toFixed(2)} SQ of siding with waste)`;
+};
+
 export function renderReportHtml(d: ReportData): string {
   const t = computeTotals(d);
   const compare = !!d.carrierName;
@@ -271,7 +282,7 @@ export function renderReportHtml(d: ReportData): string {
         d.dualCodes ? `<td class="code">${esc(l.symbility || "—")}</td>` : ""
       }<td${l.tag ? ' class="reqd"' : ""}>${
         compare ? badge(l) : ""
-      }${l.tag ? `<b class="tag">${l.tag} —</b> ` : ""}${esc(l.description)}</td><td class="r">${l.qty.toFixed(2)}</td><td>${esc(l.unit)}</td>
+      }${l.tag ? `<b class="tag">${l.tag} —</b> ` : ""}${esc(l.description + sidingTotal(d, l))}</td><td class="r">${l.qty.toFixed(2)}</td><td>${esc(l.unit)}</td>
 <td class="r">${l.price === null ? "TBD" : money(l.price)}</td><td class="r">${l.price === null ? "—" : money(l.tax)}</td>
 <td class="r">${rcv === null ? "TBD" : money(rcv)}</td>${
         compare
