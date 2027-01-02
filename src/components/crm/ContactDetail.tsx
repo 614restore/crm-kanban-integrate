@@ -58,6 +58,7 @@ import ChangeOrderModal, { ChangeOrder } from './ChangeOrderModal';
 import InsuranceScopePanel from './InsuranceScopePanel';
 import SavedEstimates from './SavedEstimates';
 import ScopeBuilderDialog from './ScopeBuilderDialog';
+import type { EstimateEdit } from '@/lib/scopeBuilder/saved';
 import CustomerPayments from './CustomerPayments';
 import JobCostsPanel from './JobCostsPanel';
 import HailTracePanel from './HailTracePanel';
@@ -363,6 +364,8 @@ export default function ContactDetail() {
   
   const [showRoofrPicker, setShowRoofrPicker] = useState(false);
   const [wallReportFile, setWallReportFile] = useState<File | null>(null);
+  // A saved estimate reopened from the list below, to add, remove or retype its rows.
+  const [editingEstimate, setEditingEstimate] = useState<EstimateEdit | null>(null);
   const [contactQuotes, setContactQuotes] = useState<QuoteSummary[]>([]);
 
   // Reschedule-note picker
@@ -4231,7 +4234,7 @@ export default function ContactDetail() {
             <CustomerClaimHeader contact={contact} />
             <div className="rounded-xl border border-gray-200 bg-white p-5">
               <h3 className="text-lg font-semibold text-gray-900">Insurance scope and estimates</h3>
-              <SavedEstimates contactId={contact.id} showOriginals />
+              <SavedEstimates contactId={contact.id} showOriginals onEdit={setEditingEstimate} />
             </div>
             <div data-section="insurance-claims">
               <InsuranceTrackingView
@@ -5460,6 +5463,20 @@ export default function ContactDetail() {
           customerAddress={[contact.address, contact.city, [contact.state, contact.zip].filter(Boolean).join(' ')].filter(Boolean).join(', ')}
           wallReport={wallReportFile}
           onClose={() => setWallReportFile(null)}
+        />
+      )}
+      {editingEstimate && contact && effectiveCompanyId && (
+        <ScopeBuilderDialog
+          companyId={effectiveCompanyId}
+          contactId={contact.id}
+          onDocumentSaved={(doc) => setContactDocuments((prev) => [doc, ...prev])}
+          onClaimFilled={(fields) =>
+            dispatch({ type: 'UPDATE_CONTACT', payload: { ...contact, ...fields, updatedAt: new Date().toISOString() } })
+          }
+          customerName={[contact.firstName, contact.lastName].filter(Boolean).join(' ')}
+          customerAddress={[contact.address, contact.city, [contact.state, contact.zip].filter(Boolean).join(' ')].filter(Boolean).join(', ')}
+          editing={editingEstimate}
+          onClose={() => setEditingEstimate(null)}
         />
       )}
     </div>

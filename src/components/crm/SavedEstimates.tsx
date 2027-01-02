@@ -5,7 +5,14 @@ import { supabase } from '@/lib/supabase';
 import { formatCurrency } from '@/lib/crmData';
 import { buildDocumentDisplayUrl } from '@/lib/documentAccess';
 import WorkOrderPanel from '@/components/crm/WorkOrderPanel';
-import { ESTIMATE_SAVED, summarizeEstimates, type SavedEstimate } from '@/lib/scopeBuilder/saved';
+import {
+  ESTIMATE_SAVED,
+  summarizeEstimates,
+  type EstimateEdit,
+  type SavedEstimate,
+  type ScopeLine,
+  type ScopeSnapshot,
+} from '@/lib/scopeBuilder/saved';
 
 interface ScopeFile {
   id: string;
@@ -14,8 +21,19 @@ interface ScopeFile {
   created_at: string;
 }
 
-/** `showOriginals` also lists the carrier's scopes as they were uploaded. */
-export default function SavedEstimates({ contactId, showOriginals }: { contactId: string; showOriginals?: boolean }) {
+/**
+ * `showOriginals` also lists the carrier's scopes as they were uploaded.
+ * `onEdit` reopens an estimate in the scope builder; without it no Edit button is shown.
+ */
+export default function SavedEstimates({
+  contactId,
+  showOriginals,
+  onEdit,
+}: {
+  contactId: string;
+  showOriginals?: boolean;
+  onEdit?: (estimate: EstimateEdit) => void;
+}) {
   const [originals, setOriginals] = useState<ScopeFile[]>([]);
   const [rows, setRows] = useState<SavedEstimate[]>([]);
   const [carrierRcv, setCarrierRcv] = useState<number | null>(null);
@@ -26,7 +44,7 @@ export default function SavedEstimates({ contactId, showOriginals }: { contactId
     const [saved, scopes] = await Promise.all([
       supabase
         .from('scope_estimates')
-        .select('id, title, total, carrier_total, unpriced_lines, status, created_at, lines, documents(url)')
+        .select('id, title, total, carrier_total, unpriced_lines, status, created_at, updated_at, lines, documents(url)')
         .eq('customer_id', contactId)
         .order('created_at', { ascending: false }),
       supabase
@@ -75,6 +93,31 @@ export default function SavedEstimates({ contactId, showOriginals }: { contactId
     window.addEventListener(ESTIMATE_SAVED, load);
     return () => window.removeEventListener(ESTIMATE_SAVED, load);
   }, [load]);
+
+  // The whole sheet is only fetched when one is actually opened: it carries the visit
+  // photos, so keeping it out of the list above leaves the customer page light.
+  const [opening, setOpening] = useState<string | null>(null);
+  const openForEdit = async (row: SavedEstimate) => {
+    setOpening(row.id);
+    const { data, error } = await supabase
+      .from('scope_estimates')
+      .select('built, lines')
+      .eq('id', row.id)
+      .single();
+    setOpening(null);
+    if (error) return toast.error(`Could not open that estimate: ${error.message}`);
+    const saved = (data?.built ?? null) as ScopeSnapshot | null;
+    const lines = (data?.lines ?? null) as ScopeLine[] | null;
+    if (!saved && !lines?.length)
+      return toast.error('This estimate was saved before its items were kept, so there is nothing to edit yet.');
+    onEdit?.({
+      id: row.id,
+      title: row.title,
+      // An unfamiliar version is ignored rather than half-read; the line items still open.
+      snapshot: saved?.version === 1 ? saved : null,
+      lines,
+    });
+  };
 
   const setStatus = async (id: string, status: SavedEstimate['status']) => {
     const { error } = await supabase.from('scope_estimates').update({ status }).eq('id', id);
@@ -152,6 +195,8 @@ export default function SavedEstimates({ contactId, showOriginals }: { contactId
               </p>
               <p className="text-xs text-gray-500">
                 {new Date(r.created_at).toLocaleString('en-US', { dateStyle: 'medium', timeStyle: 'short' })}
+                {r.updated_at &&
+                  ` · edited ${new Date(r.updated_at).toLocaleString('en-US', { dateStyle: 'medium', timeStyle: 'short' })}`}
                 {r.carrier_total !== null &&
                   ` · carrier ${formatCurrency(Number(r.carrier_total))} · difference ${formatCurrency(Number(r.total) - Number(r.carrier_total))}`}
               </p>
@@ -162,9 +207,18 @@ export default function SavedEstimates({ contactId, showOriginals }: { contactId
               )}
             </div>
             <div className="flex items-center gap-3 text-sm">
+              {onEdit && (
+                <button
+                  onClick={() => void openForEdit(r)}
+                  disabled={opening === r.id}
+                  className="font-medium text-blue-600 hover:underline disabled:opacity-50"
+                >
+                  {opening === r.id ? 'Opening…' : 'Edit'}
+                </button>
+              )}
               {r.url && (
                 <a href={r.url} target="_blank" rel="noopener noreferrer" className="font-medium text-blue-600 hover:underline">
-                  Open
+                  Open PDF
                 </a>
               )}
               <button onClick={() => startWorkOrder(r)} className="font-medium text-blue-600 hover:underline">
@@ -183,6 +237,7 @@ export default function SavedEstimates({ contactId, showOriginals }: { contactId
       <p className="mt-1 text-xs text-gray-500">
         Pending is what the newest estimate adds over the approved amount. Project Value is not changed. To remove an
         estimate, delete its PDF in Documents.
+        {onEdit && ' Edit reopens an estimate so rows can be added, removed or retyped; saving it writes a fresh PDF and keeps the old one.'}
       </p>
       {workOrder && <WorkOrderPanel {...workOrder} onClose={() => setWorkOrder(null)} onSaved={() => setWorkOrder(null)} />}
     </div>

@@ -1,4 +1,9 @@
-import { ESTIMATE_SAVED } from "@/lib/scopeBuilder/saved";
+import {
+  ESTIMATE_SAVED,
+  snapshotFromLines,
+  type EstimateEdit,
+  type ScopeSnapshot,
+} from "@/lib/scopeBuilder/saved";
 import { fillClaimFromScope, type ClaimFields, type ScopeExtract } from "@/lib/scopeCustomer";
 import React, { useEffect, useRef, useState } from "react";
 import { X, Loader2, Printer, Plus, Save } from "lucide-react";
@@ -47,6 +52,8 @@ interface Props {
   customerAddress: string;
   /** A wall report to read on opening, for a siding scope. */
   wallReport?: File;
+  /** A saved estimate reopened to be changed; saving rewrites it instead of adding another. */
+  editing?: EstimateEdit;
   onClose: () => void;
 }
 
@@ -147,35 +154,45 @@ export default function ScopeBuilderDialog({
   customerName,
   customerAddress,
   wallReport,
+  editing,
   onClose,
 }: Props) {
   const { profile } = useAuth();
+  // Reopening a saved estimate: its snapshot seeds every field below, so the sheet comes
+  // back as it was saved and can be edited straight away. An estimate saved before
+  // snapshots were kept brings back only its line items.
+  const seed: ScopeSnapshot | null = !editing
+    ? null
+    : (editing.snapshot ??
+      (editing.lines?.length
+        ? snapshotFromLines(editing.lines, { insured: customerName, address: customerAddress })
+        : null));
   const [saving, setSaving] = useState(false);
   const [carrier, setCarrier] = useState<CarrierScope | null>(null);
   const [report, setReport] = useState<RoofrParsedReport | null>(null);
   const [picked, setPicked] = useState<number[]>([]);
   const [wallArea, setWallArea] = useState(0);
   const [wallDetails, setWallDetails] = useState<WallDetails | null>(null);
-  const [trades, setTrades] = useState<Trade[]>(["roof"]);
+  const [trades, setTrades] = useState<Trade[]>(seed?.trades ?? ["roof"]);
   // Set while asking which trades to estimate, before building from a scope and a report.
   const [asked, setAsked] = useState<Trade[] | null>(null);
-  const [insured, setInsured] = useState(customerName);
-  const [address, setAddress] = useState(customerAddress);
-  const [claim, setClaim] = useState("");
-  const [waste, setWaste] = useState(10);
-  const [sidingWaste, setSidingWaste] = useState(10);
-  const [overhang, setOverhang] = useState(12);
-  const [overhead, setOverhead] = useState(0);
-  const [profit, setProfit] = useState(0);
-  const [dualCodes, setDualCodes] = useState(false);
-  const [deductible, setDeductible] = useState(0);
+  const [insured, setInsured] = useState(seed?.insured || customerName);
+  const [address, setAddress] = useState(seed?.address || customerAddress);
+  const [claim, setClaim] = useState(seed?.claim ?? "");
+  const [waste, setWaste] = useState(seed?.waste ?? 10);
+  const [sidingWaste, setSidingWaste] = useState(seed?.sidingWaste ?? 10);
+  const [overhang, setOverhang] = useState(seed?.overhang ?? 12);
+  const [overhead, setOverhead] = useState(seed?.overhead ?? 0);
+  const [profit, setProfit] = useState(seed?.profit ?? 0);
+  const [dualCodes, setDualCodes] = useState(seed?.dualCodes ?? false);
+  const [deductible, setDeductible] = useState(seed?.deductible ?? 0);
   // Whether the estimate says which prices are estimates; the choice is kept on this device.
   const noteKey = `scope-price-note:${companyId}`;
   const [priceNote, setPriceNote] = useState(() => localStorage.getItem(noteKey) !== "off");
-  const [visits, setVisits] = useState<ReportVisit[]>([]);
-  const [built, setBuilt] = useState<BuiltData | null>(null);
+  const [visits, setVisits] = useState<ReportVisit[]>(seed?.visits ?? []);
+  const [built, setBuilt] = useState<BuiltData | null>(seed?.built ?? null);
   // What the person wants added or changed, in their own words, and what the AI did about it.
-  const [notes, setNotes] = useState("");
+  const [notes, setNotes] = useState(seed?.notes ?? "");
   const [applying, setApplying] = useState(false);
   const [applied, setApplied] = useState<{ changes: string[]; cannot: string[] } | null>(null);
   const [company, setCompany] = useState<{ name?: string; phone?: string } | null>(null);
@@ -218,6 +235,12 @@ export default function ScopeBuilderDialog({
 
   // On opening: the carrier scope already uploaded for this customer, and the claim details on it.
   useEffect(() => {
+    // A reopened estimate already carries the carrier's figures on its own lines, so there
+    // is nothing to look up and no reason to have the AI read the carrier PDF again.
+    if (editing) {
+      setLoadingCarrier(false);
+      return;
+    }
     void (async () => {
       try {
         const { data, error } = await supabase
@@ -683,6 +706,11 @@ export default function ScopeBuilderDialog({
     const data = {
       ...built,
       fileName: `${(insured || customerName).trim()} - ${date} - INS scope`,
+      // These three follow the fields at the top of the dialog. Without them a reopened
+      // estimate would print the details it was built with, ignoring any correction.
+      insured: insured.trim() || built.insured,
+      address: address.trim() || built.address,
+      claimNumber: claim.trim() || built.claimNumber,
       overheadPct: overhead,
       profitPct: profit,
       dualCodes,
@@ -750,9 +778,25 @@ export default function ScopeBuilderDialog({
       if (!created) throw new Error("The file uploaded but its record was not saved");
       // The totals are kept beside the PDF, so they show on the customer.
       const totals = computeTotals(data);
-      const { error: totalsError } = await supabase.from("scope_estimates").insert({
-        company_id: companyId,
-        customer_id: contactId,
+      // Saved whole, so the estimate can be reopened and edited rather than rebuilt.
+      const snapshot: ScopeSnapshot = {
+        version: 1,
+        built,
+        visits,
+        notes,
+        insured,
+        address,
+        claim,
+        dualCodes,
+        deductible,
+        overhead,
+        profit,
+        trades,
+        waste,
+        sidingWaste,
+        overhang,
+      };
+      const fields = {
         document_id: created.id,
         title: data.title ?? "Full Roof Replacement Estimate",
         total: totals.grand,
@@ -763,7 +807,20 @@ export default function ScopeBuilderDialog({
           .map((l) => ({
             description: l.description, qty: l.qty, unit: l.unit, section: sectionOf(l), price: l.price, tax: l.tax,
           })),
-      });
+        built: snapshot,
+      };
+      // Editing rewrites the estimate in place; the older PDF stays in Documents, the way
+      // every saved version is kept already.
+      const { error: totalsError } = editing
+        ? await supabase
+            .from("scope_estimates")
+            .update({ ...fields, updated_at: new Date().toISOString() })
+            .eq("id", editing.id)
+        : await supabase.from("scope_estimates").insert({
+            company_id: companyId,
+            customer_id: contactId,
+            ...fields,
+          });
       window.dispatchEvent(new Event(ESTIMATE_SAVED));
       onDocumentSaved?.({
         id: created.id,
@@ -777,7 +834,12 @@ export default function ScopeBuilderDialog({
         category: null,
       });
       if (totalsError) toast.error(`The PDF is in Documents, but its totals were not saved: ${totalsError.message}`);
-      else toast.success("Saved to the customer's Documents and Financial tab");
+      else
+        toast.success(
+          editing
+            ? "The estimate was updated, with a fresh PDF in Documents"
+            : "Saved to the customer's Documents and Financial tab"
+        );
     } catch (error) {
       toast.error(`Could not save the estimate: ${error instanceof Error ? error.message : String(error)}`);
     } finally {
@@ -849,7 +911,9 @@ export default function ScopeBuilderDialog({
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-3">
       <div className="max-h-[92vh] w-full max-w-4xl overflow-y-auto rounded-2xl bg-white p-5">
         <div className="flex items-center justify-between">
-          <h3 className="text-lg font-semibold text-gray-900">Build Scope Estimate</h3>
+          <h3 className="text-lg font-semibold text-gray-900">
+            {editing ? `Edit ${editing.title}` : "Build Scope Estimate"}
+          </h3>
           <button
             onClick={onClose}
             aria-label="Close"
@@ -1249,7 +1313,7 @@ export default function ScopeBuilderDialog({
                   className="inline-flex items-center gap-2 rounded-lg bg-blue-600 px-4 py-2 text-sm font-medium text-white disabled:opacity-50"
                 >
                   {saving ? <Loader2 size={16} className="animate-spin" /> : <Save size={16} />}
-                  {saving ? "Saving…" : "Save"}
+                  {saving ? "Saving…" : editing ? "Save changes" : "Save"}
                 </button>
                 <button
                   onClick={print}
