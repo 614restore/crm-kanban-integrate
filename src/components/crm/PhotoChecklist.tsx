@@ -1,7 +1,7 @@
 import React, { useState, useRef } from 'react';
 import { Camera, Upload, X, Eye, Trash2, CheckCircle } from 'lucide-react';
 import { uploadDocument, getDocumentSignedUrl } from '@/lib/storage';
-import { compressImage } from '@/lib/imageUtils';
+import { compressForUpload, COMPRESS_PRESETS } from '@/lib/imageUtils';
 import { toast } from 'sonner';
 
 interface PhotoChecklistItem {
@@ -52,8 +52,13 @@ export default function PhotoChecklist({ items, onChange, companyId, contactId }
   const handleFileSelect = async (itemId: string, file: File) => {
     setUploading(itemId);
     try {
-      // Compress before upload — full-size original stays on the device
-      const compressed = await compressImage(file, { maxSide: 1400, quality: 0.82, targetBytes: 1_000_000 });
+      // Compress before upload — full-size original stays on the device. The budget is the
+      // shared quotePhoto one, not a megabyte: a checklist is a dozen-plus photos per job and
+      // they are shown at the same size as every other inspection photo, so there is nothing
+      // to gain from storing them three times larger.
+      // compressForUpload, not compressImage: it also refuses a HEIC that converted to a
+      // black box or to something the browser cannot decode, rather than storing it.
+      const compressed = await compressForUpload(file, COMPRESS_PRESETS.quotePhoto);
       const result = await uploadDocument(compressed, companyId, contactId);
       if (result.error) {
         toast.error(`Upload failed: ${result.error}`);
@@ -72,8 +77,13 @@ export default function PhotoChecklist({ items, onChange, companyId, contactId }
       );
       onChange(updatedItems);
       toast.success('Photo uploaded');
-    } catch (error) {
-      toast.error('Upload failed');
+    } catch (error: any) {
+      // A photo this browser cannot show says why, and says what to do about it; a generic
+      // "Upload failed" on an iPhone HEIC leaves the person retrying the same file.
+      const msg = error?.message as string | undefined;
+      const isConversion =
+        msg?.includes('could not be converted') || msg?.includes('came out completely black');
+      toast.error(isConversion ? msg! : 'Upload failed', isConversion ? { duration: 8000 } : undefined);
     } finally {
       setUploading(null);
     }
