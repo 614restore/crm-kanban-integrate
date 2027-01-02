@@ -35,19 +35,29 @@ const SignatureCanvas: React.FC<SignatureCanvasProps> = ({
   const lastPosRef = useRef<InkPoint | null>(null);
   const [agreed, setAgreed] = useState(false);
 
-  useEffect(() => {
+  // Sizes the drawing surface to what is on screen right now. It runs at mount and again at the first
+  // touch of an unused pad: a pad that mounted while its container was still collapsed or animating in
+  // was left with a zero-size canvas, which clipped everything the customer drew.
+  const syncCanvasSize = () => {
     const canvas = canvasRef.current;
     if (!canvas) return;
+    const w = canvas.offsetWidth * 2;
+    const h = canvas.offsetHeight * 2;
+    if (w === 0 || h === 0) return;
+    if (canvas.width === w && canvas.height === h) return;
     const ctx = canvas.getContext('2d');
     if (!ctx) return;
-    
-    canvas.width = canvas.offsetWidth * 2;
-    canvas.height = canvas.offsetHeight * 2;
+    canvas.width = w;
+    canvas.height = h;
     ctx.scale(2, 2);
     ctx.strokeStyle = '#1e3a5f';
     ctx.lineWidth = 2.5;
     ctx.lineCap = 'round';
     ctx.lineJoin = 'round';
+  };
+
+  useEffect(() => {
+    syncCanvasSize();
   }, []);
 
   const getPosition = (e: React.MouseEvent | React.TouchEvent) => {
@@ -69,6 +79,7 @@ const SignatureCanvas: React.FC<SignatureCanvasProps> = ({
 
   const startDrawing = (e: React.MouseEvent | React.TouchEvent) => {
     e.preventDefault();
+    if (inkRef.current === 0) syncCanvasSize();
     const canvas = canvasRef.current;
     const ctx = canvas?.getContext('2d');
     if (!ctx) return;
