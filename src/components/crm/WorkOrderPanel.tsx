@@ -266,9 +266,22 @@ const WorkOrderPanel: React.FC<Props> = ({
         buildPDF().save(`WorkOrder-${workOrderNumber}-${customerName.replace(/\s+/g, '-')}.pdf`);
     };
 
-    const materialItems = jobItems.filter(
+    // The wall and its waste are ordered as one quantity of siding, in squares.
+    const sidingInSquares = (items: any[]) => {
+        const siding = items.filter((i) => i.unit === 'SF' && /^(Remove and replace siding|Siding, install)/.test(i.item_name || ''));
+        if (!siding.length) return items;
+        const squares = siding.reduce((sum, i) => sum + Number(i.quantity ?? 0), 0) / 100;
+        const value = siding.reduce((sum, i) => sum + Number(i.quantity ?? 0) * Number(i.unit_price ?? 0), 0);
+        const one = {
+            ...siding[0], item_name: 'Siding, including waste', quantity: Math.round(squares * 100) / 100, unit: 'SQ',
+            unit_price: squares ? value / squares : 0,
+            tax: siding.reduce((sum, i) => sum + Number(i.tax ?? 0), 0),
+        };
+        return items.filter((i) => i === siding[0] || !siding.includes(i)).map((i) => (i === siding[0] ? one : i));
+    };
+    const materialItems = sidingInSquares(jobItems.filter(
         (item) => !item.is_labor && item.quantity !== 0 && isMaterial(item.item_name || ''),
-    );
+    ));
     const orderItems = materialItems.filter((item) => !leftOff.includes(String(item.id)));
 
     // The material order is priced from the estimate's own lines.
