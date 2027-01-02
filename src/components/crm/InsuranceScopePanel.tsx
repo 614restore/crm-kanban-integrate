@@ -8,6 +8,7 @@ import { useAuth } from '@/lib/authContext';
 import { formatCurrency, type Document } from '@/lib/crmData';
 import { compressForUpload } from '@/lib/imageUtils';
 import ScopeBuilderDialog from './ScopeBuilderDialog';
+import type { EstimateEdit } from '@/lib/scopeBuilder/saved';
 
 /**
  * Upload the carrier's insurance scope of work, let the AI read it, then review the figures and apply
@@ -366,7 +367,8 @@ type CoverageCols = Omit<CoverageRow, 'label' | 'name' | 'areas' | 'highlights'>
 
 export default function InsuranceScopePanel({ contactId, companyId, customerName, customerAddress, currentProjectValue, onApplied, onDocumentSaved, onClaimFilled }: Props) {
   const { profile } = useAuth();
-  const [building, setBuilding] = useState(false);
+  // `true` builds a new estimate; an EstimateEdit reopens a saved one to be changed.
+  const [building, setBuilding] = useState<boolean | EstimateEdit>(false);
   const fileRef = useRef<HTMLInputElement>(null);
   const [scopes, setScopes] = useState<Scope[]>([]);
   const [loading, setLoading] = useState(true);
@@ -570,6 +572,7 @@ export default function InsuranceScopePanel({ contactId, companyId, customerName
           onClaimFilled={onClaimFilled}
           customerName={customerName}
           customerAddress={customerAddress}
+          editing={typeof building === 'object' ? building : undefined}
           onClose={() => setBuilding(false)}
         />
       )}
@@ -790,7 +793,7 @@ export default function InsuranceScopePanel({ contactId, companyId, customerName
           </div>
         </div>
       )}
-      <SavedEstimates contactId={contactId} />
+      <SavedEstimates contactId={contactId} onEdit={setBuilding} />
     </div>
   );
 }
